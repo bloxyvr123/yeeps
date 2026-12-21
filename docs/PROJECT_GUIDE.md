@@ -47,6 +47,29 @@ builder writes `<apk>.json` with the version and profile; the wizard sets
 `CLIENT_PROFILE`, `DB_NAME` and `REQUIRED_CLIENT_VERSION` (`auto` for blaze and
 stock kinds: served versions follow what headsets report) to match.
 
+## Community worlds, phone app, map copying
+
+- `services/community_worlds.py`: a world is a `room_maps` document
+  (`versionKey c_<NAME>`, upper case, plus `cw_name`) carrying the G2_RoomMap
+  `cw_*` attributes, and one `rooms` document per room. Blocks save through the
+  normal map path; `handlers/maps._may_save` lets the admin, `cw_staffAccountIDs`,
+  MOD_STAFF/MAP_EDIT_ROLES, everyone when `cw_permissions` is non-zero, and
+  everyone under UNLOCK_ALL_MODES save. `COMMUNITY_WORLDS=open|host|off`.
+  New worlds use the private-world layout without the roomKey-less doorway node
+  (2.x rejects a cw room map containing one, per the Blaze server). Unverified
+  on a headset.
+- `services/mobile.py`: `/mobileLinkAccount` (name + 4-digit code, single use,
+  5 tries then 15 minutes) and `/mobileLogIntoAccount` (hashed mobile
+  passwords, then `handle_login` with `_mobileVerified`). Dispatcher calls
+  (`g2_mobileInvokeFunction`) carrying a valid `mobilePassword` skip headset-key
+  checks. The account's code is served only in its own login response.
+- `tools/grab_map.py`: reads the Cognito pool and API address from an original
+  APK's metadata, signs in to the official backend with the host's own name and
+  code, refuses any non-`fetch` function, signs Lambda calls with SigV4 (checked
+  against botocore), and stores chunks as `<room>$map_<session>_save<n>`
+  byte for byte, or filters through `services/map_import.py` when a map holds
+  block keys outside `valid_mapobject_keys`. Only for the host's own account.
+
 ## Setup workflow
 
 1. Check Python 3.11+, MongoDB availability and the intended database. Run

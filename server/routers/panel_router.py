@@ -170,6 +170,9 @@ async def player_action(request: Request, account_id: str):
             await set_blaze_holder(account_id, "blaze" in roles)
         except Exception as e:
             print(f"[panel] blaze holder update failed: {e}")
+    elif action == "sign_out_phones":
+        from services import mobile
+        await mobile.revoke(account_id)
     elif action == "rename":
         name = str(body.get("name") or "").strip()
         if not 1 <= len(name) <= 24:
@@ -196,7 +199,7 @@ async def room_list(request: Request):
     if not _authed(request):
         return _deny()
     fields = {"_id": 0, "roomKey": 1, "roomName": 1, **{f: 1 for f in ROOM_FLAGS}}
-    out = [r async for r in rooms.find({"roomKey": {"$not": {"$regex": "^p_"}}}, fields).sort("roomKey", 1)]
+    out = [r async for r in rooms.find({"roomKey": {"$not": {"$regex": "^(p_|c_)"}}}, fields).sort("roomKey", 1)]
     return {"rooms": out, "flags": ROOM_FLAGS}
 
 
@@ -225,3 +228,55 @@ async def map_import(request: Request):
         return await import_map(str(body.get("roomKey") or ""), body.get("map"), bool(body.get("dryRun")))
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@router.get("/api/worlds")
+async def worlds(request: Request):
+    if not _authed(request):
+        return _deny()
+    from services import community_worlds as cw
+    fields = {"_id": 0, "versionKey": 1, "cw_name": 1, "cw_adminAccountID": 1, "cw_staffAccountIDs": 1,
+              "cw_isLocked": 1, "cw_isOfficial": 1, "cw_visits_total": 1, "cw_description": 1,
+              "cw_source": 1, "cw_permissions": 1, "data.roomKey": 1}
+    out = [d async for d in db["room_maps"].find({"cw_name": {"$exists": True}}, fields).sort("cw_name", 1)]
+    for d in out:
+        d["rooms"] = [n.get("roomKey") for n in d.pop("data", []) if n.get("roomKey")]
+    return {"worlds": out, "mode": cw.MODE}
+
+
+@router.post("/api/world")
+async def world_action(request: Request):
+    if not _authed(request):
+        return _deny()
+    from services import community_worlds as cw
+    body = await request.json()
+    action, name = body.get("action"), str(body.get("name") or "")
+    try:
+        if action == "create":
+            await cw.create_world(name, str(body.get("admin") or "").strip(),
+                                  description=str(body.get("description") or ""))
+        elif action == "delete":
+            return {"ok": True, **await cw.delete_world(name)}
+        else:
+            world = await cw.find_world(name)
+            if not world:
+                raise ValueError("No such world")
+            key = world["versionKey"]
+            if action in ("lock", "unlock"):
+                change = {"$set": {"cw_isLocked": 1 if action == "lock" else 0}}
+            elif action in ("feature", "unfeature"):
+                change = {"$set": {"cw_isOfficial": 1 if action == "feature" else 0}}
+            elif action == "set_admin":
+                change = {"$set": {"cw_adminAccountID": str(body.get("admin") or "").strip()}}
+            elif action == "set_staff":
+                staff = sorted({s.strip() for s in body.get("staff") or [] if isinstance(s, str) and s.strip()})
+                change = {"$set": {"cw_staffAccountIDs": staff}}
+            elif action == "open_building":
+                change = {"$set": {"cw_permissions": 1 if body.get("on") else 0}}
+            else:
+                raise ValueError("Unknown action")
+            await db["room_maps"].update_one({"versionKey": key}, change)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    print(f"[panel] world {action} {name}")
+    return {"ok": True}

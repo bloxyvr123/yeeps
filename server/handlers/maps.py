@@ -160,6 +160,26 @@ async def _can_edit_protected(account_id: str, body: dict | None = None) -> bool
         pass
     return False
 
+async def _may_save(account_id: str, room_key: str, body: dict, what: str) -> bool:
+    """One place for every in-game write rule (map blobs and room properties)."""
+    if room_key.startswith("c_"):
+        # Community worlds: the world's admin, staff and the host's builders.
+        from services import community_worlds
+        if await community_worlds.may_build(account_id, room_key):
+            return True
+        print(f"[cw] {what} by {account_id} to {room_key} dropped (not a builder of this world)")
+        return False
+    # Raid protection: regular players can't change official rooms; map
+    # makers / staff (and anyone while UNLOCK_ALL_MODES is on) may edit them in-game.
+    if _is_protected_room(room_key) and not await _can_edit_protected(account_id, body):
+        print(f"[maps] BLOCKED in-game {what} to protected room {room_key} by {account_id}")
+        return False
+    if await _is_official_room(room_key):
+        print(f"[maps] BLOCKED in-game {what} to official room {room_key} by {account_id}")
+        return False
+    return await _may_save_shared(account_id, room_key, body)
+
+
 # Room-property fields that g2_saveRoomMapProperties may carry. Floor/ground
 # level (floorDepth), liquid, lighting, theme, doors etc. live on G2_Rooms, not
 # in the map blob — if we don't persist them here they reset on the next load.
@@ -181,18 +201,7 @@ async def handle_save_room_map_properties(body: dict) -> dict:
     account_id = body.get("accountID", "")
     if not room_key:
         return {"success": 0}
-    if room_key.startswith("c_"):          # community worlds are read live from Yeeps, never stored here
-        print(f"[cw] property save ignored (live from Yeeps): {room_key} by {account_id}")
-        return {"success": 1}
-    # Raid protection: regular players can't change official rooms; map
-    # makers / staff (and anyone while UNLOCK_ALL_MODES is on) may edit them in-game.
-    if _is_protected_room(room_key) and not await _can_edit_protected(account_id, body):
-        print(f"[maps] BLOCKED in-game property edit to protected room {room_key} by {account_id}")
-        return {"success": 1}
-    if await _is_official_room(room_key):
-        print(f"[maps] BLOCKED in-game save to official room {room_key} by {account_id}")
-        return {"success": 1}
-    if not await _may_save_shared(account_id, room_key, body):
+    if not await _may_save(account_id, room_key, body, "property edit"):
         return {"success": 1}
     props = {}
     # The ground-level shifter sends the new floor as "newDepth".
@@ -226,23 +235,8 @@ async def handle_save_room_map(body: dict) -> dict:
 
     if not room_key:
         return {"success": 0}
-    if room_key.startswith("c_"):          # community worlds are read live from Yeeps, never stored here
-        print(f"[cw] map save ignored (live from Yeeps): {room_key} by {account_id}")
-        return {"success": 1}
-
-    # Raid protection: regular players can't change official rooms (ack so the
-    # client doesn't error, but don't persist).
-    # Map makers (developer_mapMaker) / staff — and anyone during testing — may
-    # edit them in-game and fall through to the normal save below.
-    if _is_protected_room(room_key) and not await _can_edit_protected(account_id, body):
-        print(f"[maps] BLOCKED in-game save to protected room {room_key} by {account_id}")
-        return {"success": 1}
-
-    if await _is_official_room(room_key):
-        print(f"[maps] BLOCKED in-game save to official room {room_key} by {account_id}")
-        return {"success": 1}
-    if not await _may_save_shared(account_id, room_key, body):
-        return {"success": 1}
+    if not await _may_save(account_id, room_key, body, "save"):
+        return {"success": 1}   # ack so the client doesn't error, but don't persist
 
     timestamp = datetime.now(timezone.utc).strftime("%Y %m/%d %H:%M:%S")
     map_key = f"{room_key}$current"

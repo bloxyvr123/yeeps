@@ -2290,9 +2290,13 @@ async def handle_login(body: dict) -> dict:
     # login, flags (or, when enforcing, refuses) a login from another headset.
     # Runs before this login's IP is stamped, so a stranger can't "earn" the IP.
     from services import device_auth
-    _device_ok, _device_note = await device_auth.check_login(
-        account, account_id, str(body.get("_deviceKey") or ""),
-        str(body.get("_clientIP") or "").strip(), _is_new_account)
+    if body.get("_mobileVerified"):
+        # Phone app (services/mobile.py): already proven by its mobile password.
+        _device_ok, _device_note = True, "mobile"
+    else:
+        _device_ok, _device_note = await device_auth.check_login(
+            account, account_id, str(body.get("_deviceKey") or ""),
+            str(body.get("_clientIP") or "").strip(), _is_new_account)
 
     # Banned headset (services/device_bans.py): an account that this headset
     # really owns (its key is bound to the account, e.g. a brand-new account it
@@ -2725,7 +2729,14 @@ async def handle_login(body: dict) -> dict:
         # harmless placeholder for the private mobile linking code.
         from services.account_privacy import safe_value
         data["accountID"] = account_id
-        data["mobileCode"] = safe_value("mobileCode", "")
+        # The account's own link code for the Yeeps phone app (services/mobile.py).
+        # Only this login response carries it; every other account read hides it.
+        try:
+            from services.mobile import ENABLED as _mobile_on, code_for
+            data["mobileCode"] = await code_for(account_id) if _mobile_on else safe_value("mobileCode", "")
+        except Exception as _me:
+            print(f"[mobile] code lookup failed for {account_id}: {_me}")
+            data["mobileCode"] = safe_value("mobileCode", "")
         # live79 exposes the plural field alongside its credential fields.
         # Keep the singular compatibility alias for older callers.
         if not isinstance(data.get("challengeNonces"), list) or not data["challengeNonces"]:

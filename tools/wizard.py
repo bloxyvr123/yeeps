@@ -317,7 +317,13 @@ def build_apk() -> None:
     if blocked:
         print("\nThis APK can't be patched. Use the original APK of a Blaze build or of the game.")
         return
-    if info["kind"] == "stock":
+    if info["kind"] == "stock" and info.get("platform") == "phone":
+        print("\nThis is the Yeeps phone app. TrassEngine repoints it at your server (experimental).")
+        print("It needs your server's https address (the internet tunnel). Players link it with the")
+        print("4-digit code their headset shows on your server.")
+        if not yes("Continue?"):
+            return
+    elif info["kind"] == "stock":
         print("\nThis is the original game without a mod. TrassEngine can repoint it, but it is")
         print("EXPERIMENTAL: the game may refuse to start after re-signing (Meta's entitlement")
         print("check), and headsets must uninstall the official Yeeps before installing it.")
@@ -443,6 +449,45 @@ def open_panel() -> None:
     webbrowser.open(url)
 
 
+def grab_maps() -> None:
+    title("Copy maps from the official game")
+    print("This signs in to the official Yeeps with YOUR account, only to read maps.")
+    print("You need your Meta username and the 4-digit code your headset's real Yeeps")
+    print("shows for the Yeeps phone app. Copy only what you are allowed to.")
+    state = load_state()
+    args = [venv_python(), str(HERE / "grab_map.py")]
+    if not (state.get("official") or {}).get("pool"):
+        apk = state.get("apk") or ""
+        apk = ask("Path of an original Yeeps APK (to read the game's sign-in settings)", apk)
+        if not Path(apk).is_file():
+            print("There is no file there.")
+            return
+        args += ["--apk", apk]
+    user = ask("Your Meta username", state.get("meta_user", ""))
+    code = ask("The 4-digit code (make a fresh one in your headset)")
+    if not user or not re.fullmatch(r"\d{4}", code):
+        print("Both are needed: the username and exactly 4 digits.")
+        return
+    state["meta_user"] = user
+    save_state(state)
+    args += ["--user", user, "--code", code]
+    print("\n  [1] One room (put it into one of your rooms)")
+    print("  [2] A whole community world (players join it with its code)")
+    print("  [3] Only list a world's rooms")
+    choice = ask("Choose", "1")
+    if choice == "2":
+        world = ask("World key, like c_FREEBLOCKS")
+        local = ask("Code for it on your server", world[2:] if world.startswith("c_") else "")
+        args += ["world", "--world", world, "--as", local]
+    elif choice == "3":
+        args += ["rooms", "--world", ask("World key, like c_FREEBLOCKS")]
+    else:
+        room = ask("Official room key, like c_FREEBLOCKS_sandbox")
+        into = ask("Your room to put it in (blank: same key)", "")
+        args += ["room", "--room", room] + (["--into", into] if into else [])
+    subprocess.run(args, cwd=str(ROOT))
+
+
 MENU = [
     ("Start my server", start_server),
     ("Build my APK (from any Yeeps APK)", build_apk),
@@ -450,6 +495,7 @@ MENU = [
     ("Install the public world (2.x)", install_world),
     ("Open the control panel", open_panel),
     ("Install the APK on a headset (USB)", install_on_headset),
+    ("Copy maps from the official game", grab_maps),
     ("Show my server addresses", show_addresses),
 ]
 

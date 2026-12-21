@@ -51,8 +51,7 @@ def _profile_view(table: str, doc: dict) -> dict:
     return {**defaults, **doc}
 
 
-# Community worlds (c_<name>) are not part of the self-host kit: the owner's
-# server mirrored them live from real Yeeps. A c_ key finds nothing here.
+# Community worlds (c_<name>) are stored on this server: services/community_worlds.py.
 
 # saveInternalStates helpers (SPAM v3: per-block text such as signs)
 def _parse_spam_states(raw: bytes) -> list:
@@ -136,17 +135,6 @@ async def _map_doc(map_key) -> dict:
     """
     map_key = map_key if isinstance(map_key, str) else ""
     room_key = map_key.split("$", 1)[0]
-
-    # Community worlds are off in the kit: a c_ key is an empty map.
-    if room_key.startswith("c_"):
-        from services.mapsync_serializer import serialize_blocks_spam
-        return {
-            "mapKey": map_key,
-            "roomKey": room_key,
-            "saveData": serialize_blocks_spam([]),
-            "saveInternalStates": EMPTY_SPAM_STATES,
-            "mapDataVersion": 3,
-        }
 
     collection = get_collection("G2_Maps")
     found = None
@@ -313,7 +301,8 @@ async def _get_fallback_doc(table_name: str, query: dict, attrs=None) -> dict:
     if table_name == "G2_RoomMap":
         v_key = query.get("versionKey")
         if isinstance(v_key, str) and v_key.startswith("c_"):
-            return None                          # no community worlds in the kit
+            from services import community_worlds
+            return await community_worlds.room_map_for(v_key)   # None: unknown world
         if isinstance(v_key, str) and (v_key.startswith("o_")
                                        or v_key.startswith("p_o_")):
             return await _pw_room_map(v_key)
@@ -330,7 +319,8 @@ async def _get_fallback_doc(table_name: str, query: dict, attrs=None) -> dict:
                           or room_key.startswith("p_o_")
                           or room_key.startswith("c_"))
             if room_key.startswith("c_"):
-                return None                      # no community worlds in the kit
+                from services import community_worlds
+                return await community_worlds.room_doc(room_key)
             if is_sandbox:
                 # Private worlds (p_o_<acct>) stay editable/saveable.
                 # _sandbox suffix = the small 32x80x32 starter room; the bare

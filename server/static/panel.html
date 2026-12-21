@@ -46,6 +46,7 @@
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="players">Players</button>
     <button data-tab="rooms">Rooms</button>
+    <button data-tab="worlds">Worlds</button>
     <button data-tab="maps">Maps</button>
   </nav>
   <div style="flex:1"></div>
@@ -74,6 +75,7 @@
         <button class="sec" onclick="act('unban')">Unban</button>
         <button class="sec" onclick="act('kick')">Kick</button>
         <button class="sec" onclick="act('reset_headset')" title="Lets this account log in from a new headset">Reset headset lock</button>
+        <button class="sec" onclick="act('sign_out_phones')" title="Phones signed in with the Yeeps app must link again">Sign out phones</button>
       </div>
       <div class="row">
         <input id="proles" placeholder="Roles, comma separated (e.g. blaze)" style="flex:1"><button class="sec" onclick="setRoles()">Save roles</button>
@@ -88,6 +90,15 @@
       <p class="dim">Room switches. Players see changes after they reload the room (kick everyone to apply at once).
       Temporary build rooms: Creative on, No save on.</p>
       <table><thead id="rhead"></thead><tbody id="rlist"></tbody></table>
+    </div>
+  </section>
+
+  <section id="tab-worlds" class="hidden">
+    <div class="card">
+      <h3>Community worlds</h3>
+      <p class="dim" id="wmode"></p>
+      <div class="row"><input id="wname" placeholder="World code (letters and digits)"><input id="wadmin" placeholder="Admin account ID (optional)" style="flex:1"><button class="act" onclick="worldAct('create', $('wname').value, {admin: $('wadmin').value})">Create world</button></div>
+      <table><thead><tr><th>Code</th><th>Admin</th><th>Builders</th><th>Visits</th><th></th></tr></thead><tbody id="wlist"></tbody></table>
     </div>
   </section>
 
@@ -132,7 +143,7 @@ async function signOut() { await api('logout', {}); show(false); }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
-  ({overview: loadOverview, players: findPlayers, rooms: loadRooms, maps: loadRooms})[b.dataset.tab]();
+  ({overview: loadOverview, players: findPlayers, rooms: loadRooms, maps: loadRooms, worlds: loadWorlds})[b.dataset.tab]();
 });
 
 async function loadOverview() {
@@ -187,6 +198,28 @@ async function loadRooms() {
 }
 async function setFlag(key, flag, on) {
   try { await api('room/' + encodeURIComponent(key), {[flag]: on ? 1 : 0}); toast('Saved'); } catch (e) { toast(e.message); loadRooms(); }
+}
+
+const MODES = {open: 'Open: entering a new code in game creates that world (the player becomes its admin).',
+  host: 'Host only: worlds are made here or with the map grabber.', off: 'Off: community worlds are turned off.'};
+async function loadWorlds() {
+  const r = await api('worlds');
+  $('wmode').textContent = (MODES[r.mode] || r.mode) + ' Change with COMMUNITY_WORLDS in server/.env.';
+  $('wlist').innerHTML = r.worlds.map(w => {
+    const n = esc(w.cw_name);
+    return `<tr><td><b>${n}</b>${w.cw_isLocked ? ' <span class="bad-t">locked</span>' : ''}${w.cw_isOfficial ? ' <span class="good-t">featured</span>' : ''}<br><span class="dim">${esc(w.rooms.length)} rooms, ${esc(w.cw_source || '')}</span></td>
+      <td><input value="${esc(w.cw_adminAccountID)}" onchange="worldAct('set_admin','${n}',{admin:this.value})" placeholder="account ID"></td>
+      <td><input value="${esc((w.cw_staffAccountIDs || []).join(', '))}" onchange="worldAct('set_staff','${n}',{staff:this.value.split(',')})" placeholder="account IDs"><br>
+        <label class="dim"><input type="checkbox" ${w.cw_permissions ? 'checked' : ''} onchange="worldAct('open_building','${n}',{on:this.checked})"> everyone can build</label></td>
+      <td>${esc(w.cw_visits_total || 0)}</td>
+      <td><button class="sec" onclick="worldAct('${w.cw_isLocked ? 'unlock' : 'lock'}','${n}')">${w.cw_isLocked ? 'Unlock' : 'Lock'}</button>
+        <button class="sec" onclick="worldAct('${w.cw_isOfficial ? 'unfeature' : 'feature'}','${n}')">${w.cw_isOfficial ? 'Unfeature' : 'Feature'}</button>
+        <button class="sec bad" onclick="if(confirm('Delete world ${n} and everything built in it?'))worldAct('delete','${n}')">Delete</button></td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="dim">No worlds yet</td></tr>';
+}
+async function worldAct(action, name, extra = {}) {
+  try { await api('world', {action, name, ...extra}); toast('Saved'); } catch (e) { toast(e.message); }
+  loadWorlds();
 }
 
 function loadFile() { const f = $('mfile').files[0]; if (f) f.text().then(t => $('mjson').value = t); }

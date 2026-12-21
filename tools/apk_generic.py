@@ -37,6 +37,9 @@ STOCK_PACKAGE = "com.TrassGames.Yeeps"
 PREFIX = "/xxxxxxxxxxxxxxxxxx"            # the server strips this (server/main.py)
 METADATA_SANITY = 0xFAB11BAF
 AWS_URL = re.compile(r"(https?)://([A-Za-z0-9.{}#\-]*amazonaws\.com)(?=$|[/?:])")
+# Bare host templates an AWS SDK may build its endpoints from. Only the game's
+# own services; Cognito keeps reaching AWS (its guest credentials are harmless).
+AWS_HOST = re.compile(r"^(?:lambda|dynamodb|[a-z0-9]+\.execute-api)[.][A-Za-z0-9.{}#\-]*amazonaws\.com$")
 UNITY_GUID = re.compile(rb"\x24\x00\x00\x00([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
                         rb"[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
 BLAZE_SYMBOLS = {
@@ -97,6 +100,9 @@ def inspect_apk(path) -> dict:
         info["has_bundle"] = BUNDLE in names
         info["has_loose_resources"] = LOOSE_RESOURCES in names
         info["has_metadata"] = METADATA in names
+        # Quest builds carry Meta's platform/VR libraries; the phone app does not.
+        quest_libs = ("libovrplatformloader.so", "libOVRPlugin.so", "libopenxr_loader.so", "libOculusXRPlugin.so")
+        info["platform"] = "quest" if any(n.rsplit("/", 1)[-1] in quest_libs for n in names) else "phone"
         info["size_mb"] = path.stat().st_size // (1 << 20)
         if "arm64-v8a" not in info["abis"]:
             info["problems"].append("No 64-bit ARM code (lib/arm64-v8a): not a Quest build of Yeeps")
@@ -152,11 +158,13 @@ def describe(info: dict) -> str:
         "live79": "Blaze 2.32.0 live79 build (fully supported, builds Yeeps Buddy)",
         "blaze": "Blaze-modded build (supported: server and Photon settings are repointed)",
         "stock": "Original unmodded Yeeps (EXPERIMENTAL: may stop at Meta's entitlement check)",
+        "stock-phone": "Yeeps phone app (EXPERIMENTAL: needs an https server address)",
         "patched": "Already patched by this kit",
         "bundle": "App bundle / split APK",
         "unknown": "Not recognized",
     }
-    lines = [f"  Type:     {kinds.get(info['kind'], info['kind'])}"]
+    kind = "stock-phone" if info["kind"] == "stock" and info.get("platform") == "phone" else info["kind"]
+    lines = [f"  Type:     {kinds.get(kind, kind)}"]
     if info.get("package"):
         lines.append(f"  Package:  {info['package']}")
         lines.append(f"  Version:  {info.get('versionName')} (code {info.get('versionCode')})")
@@ -309,6 +317,11 @@ def patch_metadata(data: bytes, server: str, id_map: dict | None = None) -> tupl
         except UnicodeDecodeError:
             continue
         new = AWS_URL.sub(lambda m: server + PREFIX, s) if "amazonaws.com" in s else s
+        if new == s and AWS_HOST.match(s):
+            # A host with no scheme or path: only a bare https address can go here.
+            u = urlsplit(server)
+            if u.scheme == "https" and not u.port:
+                new = u.hostname
         if GUID.fullmatch(s) and s.lower() in id_map:
             new = id_map[s.lower()]
         if new != s:

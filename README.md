@@ -22,7 +22,8 @@ setup with you.
   [4] Install the public world (2.x)
   [5] Open the control panel
   [6] Install the APK on a headset (USB)
-  [7] Show my server addresses
+  [7] Copy maps from the official game
+  [8] Show my server addresses
 ```
 
 Linux and macOS: run `./trassengine.sh` instead.
@@ -50,6 +51,7 @@ The wizard looks inside the APK and picks the right patcher:
 | Blaze 1.31 kit template | Fully supported |
 | Other Blaze-modded builds | Supported: server address and Photon ids repointed by name; everything else the mod does is kept |
 | Original Yeeps from Trass Games | **Experimental**: server addresses in the game code and Photon ids are repointed, but without a mod the game may stop at Meta's entitlement check |
+| The Yeeps phone app | **Experimental**: repointed the same way; needs your https (tunnel) address |
 | `.xapk` / `.apkm` bundles | Merged into one APK first (the wizard offers this) |
 | APKs that need a separate `.obb` | Not supported: use a single-file APK |
 
@@ -64,6 +66,31 @@ In "Start my server", answer yes to the internet question. You get a free
 the APK with the new one, or set up a named Cloudflare tunnel for a fixed
 address). Photon's Custom Authentication also needs this https address.
 
+## Community worlds
+
+Community worlds live on your server. By default a player who types a new
+world code in game creates that world and becomes its admin; the admin, the
+builders they or you choose, and your staff can save in it. Set
+`COMMUNITY_WORLDS=host` in `server/.env` to allow only worlds you make in the
+control panel (or copy from the official game), or `off` to turn them off.
+
+## The phone app
+
+A phone APK built by the wizard signs in like the official app: the player
+types their name and the 4-digit code their headset shows on your server. Each
+code works once. Turn it off with `MOBILE_APP=0` in `server/.env`. The phone
+app has not been tried yet; tell us how it goes.
+
+## Copying maps from the official game
+
+Menu option 7 (or `tools/grab_map.py`) signs in to the official Yeeps with your
+own Meta username and the 4-digit code from your headset, then copies one room
+into one of your rooms, or a whole community world, byte for byte. It only
+reads from the official game. Copy only what you are allowed to, a few rooms at
+a time. Blocks your game version doesn't have are left out so the room loads.
+
+You can also paste YeepsMapLoader JSON into the control panel's Maps tab.
+
 ## The control panel
 
 Open `http://127.0.0.1:8000/panel` (menu option 5). The password is
@@ -72,6 +99,8 @@ Open `http://127.0.0.1:8000/panel` (menu option 5). The password is
 - find players, ban, unban, kick, rename, set roles (such as `blaze`) and
   reset a headset lock;
 - switch room settings (Creative, No save, Mode locked, ...);
+- create, lock, feature and delete community worlds and choose their builders;
+- sign a player's phones out;
 - import a map (YeepsMapLoader JSON) into a room, with a check before import.
 
 ## Doing it by hand
@@ -86,6 +115,7 @@ python tools/build_any_apk.py --apk Yeeps.apk --server https://YOUR-HOST \
 python tools/smoke_test.py http://127.0.0.1:8000
 python tools/install_compact_world.py
 python tools/import_map.py --room official_1 map.json --dry-run
+python tools/grab_map.py --apk Yeeps.apk --user MyMetaName --code 1234 room --room c_CODE_sandbox --into official_1
 ```
 
 Settings live in `server/.env` (explained in `server/.env.example`). Use a
@@ -123,6 +153,8 @@ custom blocks and music discs are in [tools/data/README.md](tools/data/README.md
 
 ## Credits
 
-Based on Blaze's Yeeps self-host kit and the Yeeps Buddy 2.32.0 kit. Thanks to
+Based on Blaze's Yeeps self-host kit and the Yeeps Buddy 2.32.0 kit. The
+official sign-in flow, community-world details and map reading follow the Yeeps
+Blaze sources (github.com/lilbob5hpv2/yeeps-blaze). Thanks to
 **@Mixid** for the AWS API work. Community Discord: https://discord.gg/VhFmdAyXGk.
 Third-party code keeps its own notices.

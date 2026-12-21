@@ -57,6 +57,9 @@ async def handle_room_map_extra_properties(body: dict) -> dict:
               rooms.find({"roomKey": {"$in": keys}}, {"_id": 0})}
     for key in keys:
         doc = stored.get(key) or _fallback_room_defaults(key)
+        if doc is None and isinstance(key, str) and key.startswith("c_"):
+            from services import community_worlds
+            doc = await community_worlds.room_doc(key)
         if doc is None:
             continue
         values = {**room_defaults(), **doc}
@@ -97,6 +100,9 @@ async def handle_room_map_data(body: dict) -> dict:
             legacy = _sandbox_room_map(room_map_key,
                 main_theme=(main or {}).get("themeKey") or "suburb",
                 sandbox_theme=(sandbox or {}).get("themeKey") or "sandbox")
+        if legacy is None and room_map_key.startswith("c_"):
+            from services import community_worlds
+            legacy = await community_worlds.room_map_for(room_map_key)
         if legacy is not None:
             doc = {"graph": {"uniqueID": room_map_key,
                              "data": legacy.get("data", []),
@@ -201,6 +207,9 @@ async def handle_room_data(body: dict) -> dict:
         room_doc = await rooms.find_one({"roomKey": room_key}, {"_id": 0})
         if room_doc is None:
             room_doc = _fallback_room_defaults(room_key)
+        if room_doc is None and room_key.startswith("c_"):
+            from services import community_worlds
+            room_doc = await community_worlds.room_doc(room_key)
 
     # Build base values. Real room data is seeded into Mongo from the actual
     # Yeeps API (g2_getRoomData) - including distinct rooms like ch2_hub_creative

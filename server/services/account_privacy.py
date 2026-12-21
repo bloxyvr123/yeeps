@@ -17,7 +17,7 @@ PRIVATE_ACCOUNT_FIELDS = frozenset({
     "discordID", "discordUsername",
     "oculusID",
     # mobile login secrets (/link used to copy players' REAL Yeeps mobile code)
-    "mobileCode", "mobilePassword", "mobileID",
+    "mobileCode", "mobilePassword", "mobileID", "mobilePasswordHashes", "mobileLinkFailCount",
     # stored plaintext credentials (the login response sets fresh copies)
     "accessKey", "secretKey", "sessionToken",
     # anti-tamper / moderation internals
