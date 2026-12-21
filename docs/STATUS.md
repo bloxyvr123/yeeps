@@ -81,3 +81,11 @@ builder-only saves, lists, locking and deletion; phone link, login and
 dispatcher calls; storing a copied room and serving it back chunk by chunk.
 Not yet checked: any of it on a Quest or phone, the phone APK patch (no phone
 APK was available here), and a real sign-in to the official backend.
+
+## Encrypted game text tables (2026-12-21)
+
+A host's original APK reported an encrypted `global-metadata.dat`. The builder
+now tries a moved table, a repeating XOR key, and the Unity 6 xorshift + S-box
+unscrambler (`tools/metadata_decrypt.py`). Tested on synthetic files only; the
+unscrambler has not yet been run on a Yeeps APK, and whether Yeeps starts with
+an unscrambled table is unknown until a headset test.

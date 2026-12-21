@@ -142,6 +142,9 @@ def inspect_apk(path) -> dict:
                 info["metadata_version"] = found["version"]
                 if found["entry"] != METADATA:
                     info["notes"].append(f"The game's text table was moved to {found['entry']}")
+                if found.get("decrypted"):
+                    info["notes"].append("The game's text table is encrypted (Unity 6 xorshift scheme); "
+                                         "TrassEngine unscrambles it and stores it unscrambled (experimental)")
                 if found.get("key"):
                     info["notes"].append(f"The game's text table is scrambled with a {len(found['key'])}-byte "
                                          "key; TrassEngine unscrambles and re-scrambles it")
@@ -249,30 +252,54 @@ def patch_blaze_native(data: bytes, server: str, realtime: str, voice: str) -> t
 # ── Stock builds: il2cpp string literals ────────────────────────────────────
 
 class Metadata:
-    """il2cpp global-metadata.dat string literals (versions 24 to 31).
+    """il2cpp global-metadata.dat string literals.
 
-    A changed literal's new bytes are appended at the end of the file and only
-    its table entry is repointed: il2cpp reads literals as
-    stringLiteralDataOffset + dataIndex with no bounds check, and no other
-    section moves, so nothing else in the file needs to change."""
+    Versions 24 to 31: each literal is {length, dataIndex}. A changed literal's
+    bytes are appended at the end of the file and only its entry is repointed
+    (il2cpp reads stringLiteralDataOffset + dataIndex with no bounds check).
+
+    Version 39 (Unity 6): the header is (offset, size, count) per section and
+    the literal table is a list of boundaries into stringLiteralData (literal
+    i = data[b[i]:b[i+1]], the last boundary is the data size). Lengths can't
+    change in place there, so on output the whole literal block is rebuilt at
+    the end of the file and the table and header are rewritten. Sections are
+    found by index, not file position, so nothing else moves."""
+
+    V39_SECTIONS = 31          # (offset, size, count) triplets after the 8-byte prefix
 
     def __init__(self, data: bytes):
         sanity, self.version = struct.unpack_from("<II", data)
         if sanity != METADATA_SANITY:
             raise ValueError("global-metadata.dat is encrypted or obfuscated")
-        if not 24 <= self.version <= 31:
-            raise ValueError(f"Unsupported il2cpp metadata version {self.version}")
         self.data = bytearray(data)
-        (self.table, self.table_size, self.blob, self.blob_size) = struct.unpack_from("<4i", data, 8)
-        count = self.table_size // 8
-        if self.table + self.table_size > len(data) or self.blob + self.blob_size > len(data):
-            raise ValueError("global-metadata.dat header does not match the file")
-        self.entries = [struct.unpack_from("<Ii", data, self.table + 8 * i) for i in range(count)]
-        for length, index in self.entries[:64]:
-            if index < 0 or self.blob + index + length > len(data):
+        self.changes = {}
+        if 24 <= self.version <= 31:
+            (self.table, self.table_size, self.blob, self.blob_size) = struct.unpack_from("<4i", data, 8)
+            count = self.table_size // 8
+            if min(self.table, self.blob, self.table_size, self.blob_size) < 0 \
+                    or self.table + self.table_size > len(data) or self.blob + self.blob_size > len(data):
+                raise ValueError("global-metadata.dat header does not match the file")
+            self.entries = [struct.unpack_from("<Ii", data, self.table + 8 * i) for i in range(count)]
+            for length, index in self.entries[:64]:
+                if index < 0 or self.blob + index + length > len(data):
+                    raise ValueError("global-metadata.dat string table does not validate")
+        elif self.version == 39:
+            (self.table, self.table_size, _), (self.blob, self.blob_size, _) = (
+                struct.unpack_from("<iii", data, 8), struct.unpack_from("<iii", data, 20))
+            if min(self.table, self.blob) < 8 or self.table_size < 4 or self.blob_size < 0 \
+                    or self.table + self.table_size > len(data) or self.blob + self.blob_size > len(data):
+                raise ValueError("global-metadata.dat header does not match the file")
+            bounds = struct.unpack_from(f"<{self.table_size // 4}I", data, self.table)
+            if not bounds or bounds[0] != 0 or bounds[-1] != self.blob_size or any(
+                    a > b for a, b in zip(bounds, bounds[1:])):
                 raise ValueError("global-metadata.dat string table does not validate")
+            self.entries = [(b - a, a) for a, b in zip(bounds, bounds[1:])]
+        else:
+            raise ValueError(f"Unsupported il2cpp metadata version {self.version}")
 
     def literal(self, i: int) -> bytes:
+        if i in self.changes:
+            return self.changes[i]
         length, index = self.entries[i]
         start = self.blob + index
         return bytes(self.data[start:start + length])
@@ -282,10 +309,28 @@ class Metadata:
             yield i, self.literal(i)
 
     def replace(self, i: int, value: bytes) -> None:
+        if self.version == 39:
+            self.changes[i] = bytes(value)
+            return
         index = len(self.data) - self.blob
         self.data += value
         self.entries[i] = (len(value), index)
         struct.pack_into("<Ii", self.data, self.table + 8 * i, len(value), index)
+
+    def output(self) -> bytes:
+        if self.version != 39 or not self.changes:
+            return bytes(self.data)
+        out = bytearray(self.data)
+        out += b"\0" * (-len(out) % 8)
+        blob, bounds = bytearray(), [0]
+        for i in range(len(self.entries)):
+            blob += self.literal(i)
+            bounds.append(len(blob))
+        new_at = len(out)
+        out += blob
+        struct.pack_into(f"<{len(bounds)}I", out, self.table, *bounds)
+        struct.pack_into("<iii", out, 20, new_at, len(blob), len(blob))
+        return bytes(out)
 
 
 # ── Finding the text table when a game hides it ─────────────────────────────
@@ -380,6 +425,23 @@ def locate_metadata(z) -> dict:
                 continue
             if _sections_line_up(plain) and _looks_like_text(md):
                 return {"entry": METADATA, "version": md.version, "key": key, "data": plain}
+        lib = "lib/arm64-v8a/libil2cpp.so"
+        if lib in names:
+            # Unity 6 games scrambled with an xorshift stream and an S-box: replay
+            # the game's own unscrambling, found in libil2cpp.so (metadata_decrypt.py).
+            try:
+                import metadata_decrypt
+                print("The game's text table is encrypted; unscrambling it (this can take a few minutes)...",
+                      flush=True)
+                plain = metadata_decrypt.decrypt(raw, z.read(lib))
+                md = Metadata(plain)
+                return {"entry": METADATA, "version": md.version, "key": b"", "data": plain,
+                        "decrypted": "xorshift-sbox"}
+            except ImportError:
+                report.append("capstone is not installed (pip install capstone): the Unity 6 "
+                              "unscrambler could not run")
+            except Exception as e:
+                report.append(f"Unity 6 unscrambler: {e}")
         report.append(f"global-metadata.dat: {len(raw)} bytes, starts {raw[:16].hex()}, "
                       f"entropy {_entropy(raw[:65536]):.2f} bits/byte (8.0 = fully encrypted)")
     else:
@@ -457,7 +519,7 @@ def patch_metadata(data: bytes, server: str, id_map: dict | None = None) -> tupl
         if new != s:
             md.replace(i, new.encode("utf-8"))
             changed.append(f"{s}  ->  {new}")
-    return bytes(md.data), changed
+    return md.output(), changed
 
 
 # ── Photon settings in Unity data (any version) ─────────────────────────────

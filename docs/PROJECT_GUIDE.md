@@ -38,8 +38,13 @@ hash) to `configure_buddy_apk.py`; `blaze` (another Blaze mod that still has
 `kSelfBase` and related symbols) to a symbol-based repoint of the server and
 Photon strings into a new 16 KB-aligned segment, with the author's optional
 remote-feed/log installers turned off; `stock` (no mod library, experimental)
-to an il2cpp `global-metadata.dat` literal rewrite (v24-31, AWS URLs to
-`<server>/xxxxxxxxxxxxxxxxxx`) plus Photon ids. Photon settings are found by
+to an il2cpp `global-metadata.dat` literal rewrite (v24-31 and Unity 6 v39,
+AWS URLs to `<server>/xxxxxxxxxxxxxxxxxx`) plus Photon ids. `locate_metadata`
+finds a moved table, undoes a repeating 1-8 byte XOR (re-applied on output),
+and runs `tools/metadata_decrypt.py` (host-supplied, from an Animal Company
+tool) for the Unity 6 xorshift + S-box scheme; that table is written back
+unscrambled, as that tool does, which relies on the game's loader accepting a
+plain table (unverified for Yeeps). Photon settings are found by
 asset name and parsed by PUN 2 field order, not by fixed path IDs. Refuse
 already-patched APKs, bundles (offer the APKEditor merge) and OBB-split APKs.
 Never guess native offsets: the OVR sideload fix exists only for live79. The

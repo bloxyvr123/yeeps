@@ -8,7 +8,7 @@ if not exist server\.venv\Scripts\python.exe (
   echo Setting up Python packages ^(first run, a few minutes^)...
   %PY% -m venv server\.venv || (pause & exit /b 1)
 )
-server\.venv\Scripts\python -c "import fastapi, motor, UnityPy, keystone" >nul 2>nul || (
+server\.venv\Scripts\python -c "import fastapi, motor, UnityPy, keystone, capstone" >nul 2>nul || (
   server\.venv\Scripts\python -m pip install --upgrade pip >nul
   server\.venv\Scripts\python -m pip install -r server\requirements.txt -r tools\requirements-buddy-apk.txt || (pause & exit /b 1)
 )

@@ -173,3 +173,42 @@ class LocateTests(unittest.TestCase):
                 with self.assertRaises(ag.MetadataError) as err:
                     ag.locate_metadata(z)
                 self.assertIn('entropy', err.exception.report)
+
+
+def metadata_v39(literals):
+    """A minimal Unity 6 (v39) metadata: 31 (offset, size, count) triplets."""
+    blob = b''.join(literals)
+    bounds, at = [0], 0
+    for lit in literals:
+        at += len(lit)
+        bounds.append(at)
+    table = struct.pack(f'<{len(bounds)}I', *bounds)
+    head = 8 + 12 * 31
+    data = bytearray(head) + table + blob + b'REST'
+    struct.pack_into('<II', data, 0, ag.METADATA_SANITY, 39)
+    struct.pack_into('<iii', data, 8, head, len(table), len(bounds))
+    struct.pack_into('<iii', data, 20, head + len(table), len(blob), len(blob))
+    struct.pack_into('<iii', data, 32, head + len(table) + len(blob), 4, 4)
+    return bytes(data)
+
+
+class V39Tests(unittest.TestCase):
+    def test_unity6_literals_are_rebuilt(self):
+        lits = [b'a', b'https://abc123.execute-api.us-west-1.amazonaws.com/prod', b'', b'last one']
+        out, changed = ag.patch_metadata(metadata_v39(lits), SERVER)
+        self.assertEqual(len(changed), 1)
+        md = ag.Metadata(out)
+        self.assertEqual([md.literal(i) for i in range(4)],
+                         [b'a', (SERVER + ag.PREFIX + '/prod').encode(), b'', b'last one'])
+        # The next section's entry and bytes are untouched.
+        self.assertEqual(struct.unpack_from('<iii', out, 32), struct.unpack_from('<iii', metadata_v39(lits), 32))
+        self.assertIn(b'REST', out)
+
+    def test_decryptor_loads(self):
+        try:
+            import capstone  # noqa: F401
+        except ImportError:
+            self.skipTest('capstone not installed')
+        import metadata_decrypt
+        with self.assertRaises(ValueError):
+            metadata_decrypt.decrypt(os.urandom(4096), b'\x7fELF' + b'\x02\x01' + b'\0' * 200)

@@ -10,7 +10,7 @@ if [ -z "$PY" ]; then
 fi
 [ -n "$PY" ] || { echo "TrassEngine needs Python 3.11 or newer (https://www.python.org/downloads/)"; exit 1; }
 [ -x server/.venv/bin/python ] || { echo "Setting up Python packages (first run, a few minutes)..."; "$PY" -m venv server/.venv; }
-if ! server/.venv/bin/python -c "import fastapi, motor, UnityPy, keystone" 2>/dev/null; then
+if ! server/.venv/bin/python -c "import fastapi, motor, UnityPy, keystone, capstone" 2>/dev/null; then
   server/.venv/bin/pip install --upgrade pip >/dev/null
   server/.venv/bin/pip install -r server/requirements.txt -r tools/requirements-buddy-apk.txt
 fi
