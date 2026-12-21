@@ -10,15 +10,13 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import secrets
-import subprocess
 import tempfile
 import zipfile
 
 from buddy_apk import (AndroidXml, SOURCE_APK_SHA256, VERSION, PACKAGE, APP_LABEL, patch_manifest, patch_resources,
                        patch_native, patch_network_security, patch_unity,
                        unity_configuration, validate_settings)
-from configure_apk import find_tool, ensure_key, KEY_DIR
+from apk_sign import DEFAULT_KEYSTORE, align_sign_verify
 
 LIB = 'lib/arm64-v8a/libBNMExplorer.so'
 DATA = 'assets/bin/Data/data.unity3d'
@@ -96,14 +94,17 @@ def main():
     parser.add_argument('--photon-region', default='', help='same fixed region for PUN and Voice; blank selects automatically')
     parser.add_argument('--data', type=Path, help='complete edited asset folder from tools/data (bundle and all streamed resources)')
     parser.add_argument('--out', default=f'build/Yeeps-{VERSION}.apk')
-    parser.add_argument('--keystore', default=str(Path(KEY_DIR) / 'yeeps-buddy.keystore'))
+    parser.add_argument('--keystore', default=str(DEFAULT_KEYSTORE))
     args = parser.parse_args()
+    build(args)
+
+
+def build(args, ask=None):
     server = args.server.rstrip('/')
     validate_settings(server, args.photon_app_id, args.photon_voice_app_id)
     source, output = Path(args.apk), Path(args.out)
     if source.resolve() == output.resolve():
-        parser.error('Output must not overwrite the source APK')
-    zipalign, apksigner = find_tool('zipalign'), find_tool('apksigner')
+        raise ValueError('Output must not overwrite the source APK')
     output.parent.mkdir(parents=True, exist_ok=True)
     # Patch and validate before creating a signing identity or final output.
     with tempfile.TemporaryDirectory(dir=output.resolve().parent) as work:
@@ -127,23 +128,8 @@ def main():
                     'regions': [args.photon_region, args.photon_region]}
         if settings != expected:
             raise ValueError('Unity configuration round-trip verification failed')
-        key = Path(args.keystore)
-        password_file = Path(str(key) + '.pass')
-        if key.exists() and not password_file.exists():
-            raise ValueError(f'Existing keystore needs its password file: {password_file}')
-        if not key.exists():
-            password = password_file.read_text().strip() if password_file.exists() else secrets.token_urlsafe(24)
-            ensure_key(str(key), password)
-            password_file.write_text(password, encoding='utf-8')
-            password_file.chmod(0o600)
-        subprocess.run([zipalign, '-P', '16', '-f', '4', str(raw), str(aligned)], check=True)
-        signed = Path(work) / 'signed.apk'
-        subprocess.run([apksigner, 'sign', '--ks', str(key), '--ks-pass', f'file:{password_file}',
-                        '--out', str(signed), str(aligned)], check=True)
-        subprocess.run([apksigner, 'verify', '--verbose', str(signed)], check=True)
-        subprocess.run([zipalign, '-c', '-P', '16', '4', str(signed)], check=True)
         # Replace a previous candidate only after every verification succeeds.
-        signed.replace(output)
+        align_sign_verify(raw, output, Path(args.keystore), page16=True, ask=ask)
     with output.open('rb') as f:
         digest = hashlib.file_digest(f, 'sha256').hexdigest()
     Path(str(output) + '.json').write_text(json.dumps({

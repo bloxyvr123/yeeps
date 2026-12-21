@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrassEngine control panel</title>
+<style>
+  :root { --bg:#14161b; --card:#1d2027; --line:#2c303a; --text:#e8e9ec; --dim:#9aa0ab; --accent:#ffb02e; --bad:#ff6161; --good:#58d68d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; } header h1 span { color:var(--accent); }
+  nav button { background:none; border:0; color:var(--dim); font:inherit; padding:6px 10px; cursor:pointer; border-radius:6px; }
+  nav button.on { color:var(--text); background:var(--card); }
+  main { max-width:1000px; margin:0 auto; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; }
+  .stat b { display:block; font-size:22px; } .stat span { color:var(--dim); font-size:13px; }
+  input, textarea, select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit; }
+  textarea { width:100%; min-height:140px; font-family:ui-monospace, monospace; font-size:12px; }
+  button.act { background:var(--accent); color:#111; border:0; border-radius:6px; padding:8px 14px; font:inherit; font-weight:600; cursor:pointer; }
+  button.sec { background:var(--line); color:var(--text); border:0; border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
+  button.bad { background:var(--bad); color:#111; }
+  table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:500; font-size:13px; } tr.click { cursor:pointer; } tr.click:hover { background:#252935; }
+  .dim { color:var(--dim); } .bad-t { color:var(--bad); } .good-t { color:var(--good); }
+  pre { white-space:pre-wrap; word-break:break-all; font-size:12px; max-height:320px; overflow:auto; background:var(--bg); padding:10px; border-radius:6px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  #login { max-width:360px; margin:80px auto; }
+  .hidden { display:none; }
+  #msg { position:fixed; bottom:16px; right:16px; background:var(--card); border:1px solid var(--line); padding:10px 14px; border-radius:8px; display:none; }
+</style>
+</head>
+<body>
+<div id="login" class="card hidden">
+  <h2>TrassEngine control panel</h2>
+  <p class="dim">The password is ADMIN_PASSWORD in server/.env (the wizard shows it too).</p>
+  <div class="row"><input id="pw" type="password" placeholder="Password" style="flex:1"><button class="act" onclick="signIn()">Sign in</button></div>
+  <p id="loginErr" class="bad-t"></p>
+</div>
+
+<div id="app" class="hidden">
+<header>
+  <h1><span>Trass</span>Engine</h1>
+  <nav>
+    <button data-tab="overview" class="on">Overview</button>
+    <button data-tab="players">Players</button>
+    <button data-tab="rooms">Rooms</button>
+    <button data-tab="maps">Maps</button>
+  </nav>
+  <div style="flex:1"></div>
+  <button class="sec" onclick="signOut()">Sign out</button>
+</header>
+<main>
+  <section id="tab-overview">
+    <div class="card grid" id="stats"></div>
+    <div class="card">
+      <h3>Everyone</h3>
+      <div class="row"><input id="kickReason" placeholder="Reason (optional)" style="flex:1"><button class="sec bad" onclick="kickAll()">Kick everyone online</button></div>
+      <p class="dim">Players are sent back to the menu and can rejoin. Use this after changing room settings.</p>
+    </div>
+  </section>
+
+  <section id="tab-players" class="hidden">
+    <div class="card">
+      <div class="row"><input id="q" placeholder="Search by name or account ID" style="flex:1" onkeydown="if(event.key==='Enter')findPlayers()"><button class="act" onclick="findPlayers()">Search</button></div>
+      <table><thead><tr><th>Name</th><th>Account</th><th>Roles</th><th>Status</th></tr></thead><tbody id="plist"></tbody></table>
+    </div>
+    <div class="card hidden" id="pcard">
+      <h3 id="ptitle"></h3>
+      <div class="row">
+        <input id="preason" placeholder="Reason (ban / kick)" style="flex:1">
+        <button class="sec bad" onclick="act('ban')">Ban</button>
+        <button class="sec" onclick="act('unban')">Unban</button>
+        <button class="sec" onclick="act('kick')">Kick</button>
+        <button class="sec" onclick="act('reset_headset')" title="Lets this account log in from a new headset">Reset headset lock</button>
+      </div>
+      <div class="row">
+        <input id="proles" placeholder="Roles, comma separated (e.g. blaze)" style="flex:1"><button class="sec" onclick="setRoles()">Save roles</button>
+        <input id="pname" placeholder="New name"><button class="sec" onclick="rename()">Rename</button>
+      </div>
+      <pre id="pjson"></pre>
+    </div>
+  </section>
+
+  <section id="tab-rooms" class="hidden">
+    <div class="card">
+      <p class="dim">Room switches. Players see changes after they reload the room (kick everyone to apply at once).
+      Temporary build rooms: Creative on, No save on.</p>
+      <table><thead id="rhead"></thead><tbody id="rlist"></tbody></table>
+    </div>
+  </section>
+
+  <section id="tab-maps" class="hidden">
+    <div class="card">
+      <h3>Import a map into a room</h3>
+      <p class="dim">Paste the JSON from YeepsMapLoader (the whole reply or just its blocks list), or pick the file.
+      Blocks this game version does not have are left out. Check first, then import.</p>
+      <div class="row"><select id="mroom"></select><input type="file" id="mfile" accept=".json" onchange="loadFile()"></div>
+      <textarea id="mjson" placeholder='{"roomKey": "...", "blocks": [ ... ]}'></textarea>
+      <div class="row"><button class="sec" onclick="importMap(true)">Check</button><button class="act" onclick="importMap(false)">Import</button></div>
+      <pre id="mresult" class="hidden"></pre>
+    </div>
+  </section>
+</main>
+</div>
+<div id="msg"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let current = null;
+
+async function api(path, body) {
+  const r = await fetch('/panel/api/' + path, body === undefined ? {} :
+    {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  if (r.status === 401) { show(false); throw new Error('Sign in first'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('Error ' + r.status));
+  return data;
+}
+function toast(text) { const m = $('msg'); m.textContent = text; m.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => m.style.display = 'none', 3500); }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function show(signedIn) { $('login').classList.toggle('hidden', signedIn); $('app').classList.toggle('hidden', !signedIn); }
+
+async function signIn() {
+  try { await api('login', {password: $('pw').value}); $('loginErr').textContent = ''; show(true); loadOverview(); }
+  catch (e) { $('loginErr').textContent = e.message; }
+}
+$('pw').addEventListener('keydown', e => { if (e.key === 'Enter') signIn(); });
+async function signOut() { await api('logout', {}); show(false); }
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
+  ({overview: loadOverview, players: findPlayers, rooms: loadRooms, maps: loadRooms})[b.dataset.tab]();
+});
+
+async function loadOverview() {
+  const o = await api('overview');
+  const stat = (v, l, cls = '') => `<div class="stat"><b class="${cls}">${esc(v)}</b><span>${esc(l)}</span></div>`;
+  $('stats').innerHTML = stat(o.database === 'ok' ? 'OK' : 'Problem', 'Database ' + o.dbName, o.database === 'ok' ? 'good-t' : 'bad-t')
+    + stat(o.online, 'Online now') + stat(o.players, 'Players') + stat(o.rooms, 'Rooms')
+    + stat(o.clientVersion, 'Game version (' + o.profile + ')')
+    + stat(o.tunnel || 'none', 'Internet address');
+}
+async function kickAll() {
+  if (!confirm('Kick everyone who is online?')) return;
+  const r = await api('kick_all', {reason: $('kickReason').value}); toast(r.kicked + ' players kicked');
+}
+
+async function findPlayers() {
+  const r = await api('players?q=' + encodeURIComponent($('q').value));
+  $('plist').innerHTML = r.players.map(p => `<tr class="click" onclick="openPlayer('${esc(p.accountID)}')">
+    <td>${esc(p.displayName)}</td><td class="dim">${esc(p.accountID)}</td><td>${esc((p.roleKeys || []).join(', '))}</td>
+    <td>${p.adminBlocked || p.isPermabanned ? '<span class="bad-t">banned</span>' : ''}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="dim">No players found</td></tr>';
+}
+async function openPlayer(id) {
+  const r = await api('player/' + encodeURIComponent(id));
+  current = id; $('pcard').classList.remove('hidden');
+  $('ptitle').textContent = (r.player.displayName || '') + '  (' + id + ')';
+  $('proles').value = (r.player.roleKeys || []).join(', ');
+  $('pjson').textContent = JSON.stringify(r.player, null, 2);
+}
+async function act(action) {
+  if (!current) return;
+  if (action === 'ban' && !confirm('Ban this player?')) return;
+  await api('player/' + encodeURIComponent(current), {action, reason: $('preason').value});
+  toast('Done: ' + action.replace('_', ' ')); openPlayer(current); findPlayers();
+}
+async function setRoles() {
+  await api('player/' + encodeURIComponent(current), {action: 'set_roles', roles: $('proles').value.split(',')});
+  toast('Roles saved'); openPlayer(current);
+}
+async function rename() {
+  await api('player/' + encodeURIComponent(current), {action: 'rename', name: $('pname').value});
+  toast('Renamed'); openPlayer(current); findPlayers();
+}
+
+const FLAG_NAMES = {isCreative: 'Creative', noSave: 'No save', isModeLocked: 'Mode locked', isFreebuild: 'Free build', isOfficial: 'Official', isSolo: 'Solo'};
+async function loadRooms() {
+  const r = await api('rooms');
+  $('rhead').innerHTML = '<tr><th>Room</th>' + r.flags.map(f => `<th>${FLAG_NAMES[f] || f}</th>`).join('') + '</tr>';
+  $('rlist').innerHTML = r.rooms.map(room => `<tr><td>${esc(room.roomName || room.roomKey)}<br><span class="dim">${esc(room.roomKey)}</span></td>` +
+    r.flags.map(f => `<td><input type="checkbox" ${room[f] ? 'checked' : ''} onchange="setFlag('${esc(room.roomKey)}','${f}',this.checked)"></td>`).join('') + '</tr>').join('');
+  $('mroom').innerHTML = r.rooms.map(room => `<option value="${esc(room.roomKey)}">${esc(room.roomName || room.roomKey)} (${esc(room.roomKey)})</option>`).join('');
+}
+async function setFlag(key, flag, on) {
+  try { await api('room/' + encodeURIComponent(key), {[flag]: on ? 1 : 0}); toast('Saved'); } catch (e) { toast(e.message); loadRooms(); }
+}
+
+function loadFile() { const f = $('mfile').files[0]; if (f) f.text().then(t => $('mjson').value = t); }
+async function importMap(dryRun) {
+  let map; try { map = JSON.parse($('mjson').value); } catch { toast('That is not valid JSON'); return; }
+  if (!dryRun && !confirm('Replace the map of ' + $('mroom').value + '?')) return;
+  try {
+    const r = await api('map/import', {roomKey: $('mroom').value, map, dryRun});
+    $('mresult').classList.remove('hidden');
+    $('mresult').textContent = `${r.roomName || r.roomKey}: ${r.kept} of ${r.total} blocks kept` +
+      (r.unknownKinds.length ? `\nLeft out (not in this game version): ${r.unknownKinds.join(', ')}` : '') +
+      (r.imported ? '\nImported. Players see it the next time they load the room.' : '\nChecked only; nothing changed yet.');
+  } catch (e) { toast(e.message); }
+}
+
+api('overview').then(() => { show(true); loadOverview(); }).catch(() => show(false));
+</script>
+</body>
+</html>

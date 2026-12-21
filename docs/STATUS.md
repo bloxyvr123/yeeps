@@ -55,3 +55,20 @@ crashed. Explorer `/api/invoke` also aborted the app even for a GameManager
 getter. Prefer metadata inspection, logs and manual user navigation. Never
 automate headset power keys, clear app data or replace custom builds with older
 test APKs as routine troubleshooting.
+
+## TrassEngine additions (2026-12-21)
+
+Added without a headset or a real APK in the loop; treat them as untested on
+Quest until a host reports back:
+
+- Wizard, launchers and downloads of Java, build-tools, MongoDB, cloudflared,
+  adb and APKEditor (`tools/wizard.py`, `tools/deps.py`). Download URLs follow
+  each publisher's own index; the first real run on Windows is the test.
+- Any-APK builder. `blaze` repointing was checked on a synthetic ARM64 library
+  (symbols, relocations, new segment), and `stock` metadata rewriting and the
+  PUN 2 settings parser on synthetic inputs. No real non-live79 APK has been
+  patched yet. The `stock` route cannot do anything about Meta entitlement
+  checks after re-signing, and the game may use AWS endpoints that are not
+  plain string literals.
+- `REQUIRED_CLIENT_VERSION=auto` and the control panel were checked against a
+  running server with a Mongo test double, including the smoke test.

@@ -1,4 +1,4 @@
-# Codex project instructions
+# Codex project instructions (TrassEngine)
 
 Read and follow [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) before working.
 It contains shared instructions for Claude Code and Codex: setup, current Buddy

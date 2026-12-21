@@ -655,6 +655,10 @@ async def _record_and_force_presence_version(table_name: str, doc: dict) -> None
                                       {"$set": {"lastClientVersion": real}})
         except Exception as e:
             print(f"[ver] lastClientVersion persist failed for {acct}: {e}")
+    from config import AUTO_CLIENT_VERSION, learn_client_version
+    if AUTO_CLIENT_VERSION:
+        learn_client_version(real)
+        return
     doc["applicationVersion"] = REQUIRED_CLIENT_VERSION
 
 

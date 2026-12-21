@@ -7,10 +7,45 @@ may describe an existing deployment; it is optional for fresh clones and stays
 private. Its historical permissions do not authorize new live changes. Inspect
 the current working tree and services; preserve unrelated work and existing data.
 
-This early-stage kit targets **2.32.0-buddy**. Help hosts in plain language and
+This early-stage kit (**TrassEngine**) is tuned for **2.32.0-buddy** and also
+patches other Yeeps APKs (see "Any APK" below). Help hosts in plain language and
 run authorized setup for them. Ask only for information unavailable locally,
 such as their own Photon IDs. Windows is supported: use `python`, quote paths
 with spaces and adapt virtualenv paths. No personal plugins or paths are required.
+
+## The wizard
+
+`TrassEngine.bat` / `trassengine.sh` create `server/.venv`, install
+`server/requirements.txt` and `tools/requirements-buddy-apk.txt`, and run
+`tools/wizard.py`: start the server (portable MongoDB and a cloudflared tunnel
+on request), build an APK from any supported APK, smoke-test, install the
+compact world, open the control panel, install with adb. `tools/deps.py`
+finds or downloads Java, build-tools 35+, MongoDB, cloudflared and adb into the
+ignored `tools/.deps/`, verifying publisher checksums. Answers are remembered in
+the ignored `tools/.wizard.json`. Prefer the wizard for hosts; the steps below
+are the same operations done by hand.
+
+`server/run.py` (used by `start.bat`/`start.sh`) creates `.env`, starts the
+portable `mongod` when `MONGO_URI` is local and nothing answers (data in
+`server/data/db`), opens a quick tunnel with `--tunnel` (address saved to
+`server/tunnel_url.txt`) and runs uvicorn.
+
+## Any APK
+
+`tools/build_any_apk.py` inspects an APK (`tools/apk_generic.py`) and routes it:
+`kit131` (libblazeconfig.so) to `configure_apk.py`; `live79` (exact native
+hash) to `configure_buddy_apk.py`; `blaze` (another Blaze mod that still has
+`kSelfBase` and related symbols) to a symbol-based repoint of the server and
+Photon strings into a new 16 KB-aligned segment, with the author's optional
+remote-feed/log installers turned off; `stock` (no mod library, experimental)
+to an il2cpp `global-metadata.dat` literal rewrite (v24-31, AWS URLs to
+`<server>/xxxxxxxxxxxxxxxxxx`) plus Photon ids. Photon settings are found by
+asset name and parsed by PUN 2 field order, not by fixed path IDs. Refuse
+already-patched APKs, bundles (offer the APKEditor merge) and OBB-split APKs.
+Never guess native offsets: the OVR sideload fix exists only for live79. The
+builder writes `<apk>.json` with the version and profile; the wizard sets
+`CLIENT_PROFILE`, `DB_NAME` and `REQUIRED_CLIENT_VERSION` (`auto` for blaze and
+stock kinds: served versions follow what headsets report) to match.
 
 ## Setup workflow
 
@@ -56,6 +91,8 @@ with spaces and adapt virtualenv paths. No personal plugins or paths are require
   allowed, but never guess offsets for another native build. Keep successful
   SDK response behavior and dispatch-slot sideload hooks. Never inject
   `client/native/`'s historical 1.31 library or reuse old offsets.
+- Client IPs come from proxy headers only when the peer is local (cloudflared)
+  or `TRUST_PROXY_HEADERS=1`; the rate limit counts real players behind a tunnel.
 - `tools/configure_apk.py`, `add_picture_block.py` and `bake_disk.py` are legacy.
   Use Buddy's builder, `add_model_block.py` and `add_music_disc.py` for current
   content; see `tools/data/README.md` for inputs and attribution.
@@ -67,7 +104,11 @@ with spaces and adapt virtualenv paths. No personal plugins or paths are require
 
 ## Players and moderation
 
-There is no admin website. Find accounts by accountID or displayName and make
+The control panel at `/panel` (`routers/panel_router.py`, `static/panel.html`,
+password `ADMIN_PASSWORD` in `.env`, `off` disables it) finds players, bans,
+kicks, renames, sets roles, resets headset locks, switches room flags and
+imports maps (`services/map_import.py`, shared with `tools/import_map.py`).
+For anything else, find accounts by accountID or displayName and make
 targeted, backed-up changes within the current request. Never copy personal
 grants from an earlier deployment or grant every role to everyone.
 

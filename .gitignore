@@ -76,3 +76,8 @@ Desktop.ini
 *.swo
 *~
 *.tmp
+
+# TrassEngine wizard: downloaded tools and remembered answers
+/tools/.deps/
+/tools/.wizard.json
+/server/tunnel_url.txt

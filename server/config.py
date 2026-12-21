@@ -42,12 +42,32 @@ SERVER_PORT = int(os.getenv("PORT", "8000"))
 SEED_DB = os.getenv("SEED_WORLD", "1") == "1"
 
 
-# Version the 1.31.0-blaze client reports; other versions are told to update.
-REQUIRED_CLIENT_VERSION = os.getenv("REQUIRED_CLIENT_VERSION", "2.32.0-buddy" if IS_BUDDY else "1.31.0-blaze")
+# Version string every account and presence record is served with; players
+# compare it when joining each other. "auto" uses the version the headsets
+# report (set by the wizard for APKs other than the two inspected builds).
+REQUIRED_CLIENT_VERSION = (os.getenv("REQUIRED_CLIENT_VERSION") or "").strip() or (
+    "2.32.0-buddy" if IS_BUDDY else "1.31.0-blaze")
+AUTO_CLIENT_VERSION = REQUIRED_CLIENT_VERSION.lower() == "auto"
 try:
-    IS_V2 = int(REQUIRED_CLIENT_VERSION.split(".")[0]) >= 2
+    IS_V2 = IS_BUDDY if AUTO_CLIENT_VERSION else int(REQUIRED_CLIENT_VERSION.split(".")[0]) >= 2
 except ValueError:
     IS_V2 = False
+_learned_version = ""
+
+
+def learn_client_version(reported: str) -> None:
+    """auto mode: remember the newest version a headset reported."""
+    global _learned_version
+    if AUTO_CLIENT_VERSION and reported and reported != "auto":
+        _learned_version = reported
+
+
+def client_version(known: str = "") -> str:
+    """The version to serve: fixed, or (auto) what this account's headset
+    last reported, else what any headset last reported."""
+    if not AUTO_CLIENT_VERSION:
+        return REQUIRED_CLIENT_VERSION
+    return known or _learned_version or ""
 
 # Testing switch: every room's play/creative mode can be switched and anyone can
 # edit official maps in-game.

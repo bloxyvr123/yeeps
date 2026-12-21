@@ -2465,7 +2465,11 @@ async def handle_login(body: dict) -> dict:
     # match for the pw / multiplayer map-sync gate, which compares the master
     # player's stored version against the joiner's reported version. A mismatch
     # makes clients fail with OUTDATED_CLIENT and stall loading the shared room.
-    data["applicationVersion"] = REQUIRED_CLIENT_VERSION
+    from config import client_version as _client_version
+    _served_version = _client_version(str(account.get("lastClientVersion") or body.get("trueVersion")
+                                          or body.get("applicationVersion") or "")) or \
+        str(data.get("applicationVersion") or "")
+    data["applicationVersion"] = _served_version
     # dataVersion mirrors what the client sent (2 for 2.x); keep in sync.
     if "dataVersion" in body:
         data["dataVersion"] = body.get("dataVersion")
@@ -2703,9 +2707,9 @@ async def handle_login(body: dict) -> dict:
     # Persist the required build version so other players (and the editor) read
     # a consistent version for this account. Must match REQUIRED_CLIENT_VERSION
     # or updated clients fail the map-sync gate against each other.
-    if data.get("applicationVersion") != REQUIRED_CLIENT_VERSION:
-        data["applicationVersion"] = REQUIRED_CLIENT_VERSION
-    _sess_added["applicationVersion"] = REQUIRED_CLIENT_VERSION
+    data["applicationVersion"] = _served_version
+    if _served_version:
+        _sess_added["applicationVersion"] = _served_version
     if not data.get("gameSessionID"):
         data["gameSessionID"] = _random_session_id()
         _sess_added["gameSessionID"] = data["gameSessionID"]

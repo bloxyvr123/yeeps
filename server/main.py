@@ -23,15 +23,16 @@ from seed.load_world import load_world
 from services.replay_log import lookup_replay
 from services.db import accounts, globals_col
 
-app = FastAPI(title="Yeeps Buddy Private Server")
+app = FastAPI(title="TrassEngine Yeeps Private Server")
 
 
 @app.get("/health")
 async def health():
     from config import CLIENT_PROFILE, REQUIRED_CLIENT_VERSION
     from services.db import db
+    import asyncio
     try:
-        await db.command("ping")
+        await asyncio.wait_for(db.command("ping"), 2)
     except Exception:
         return JSONResponse({"status": "database unavailable", "profile": CLIENT_PROFILE,
                              "clientVersion": REQUIRED_CLIENT_VERSION}, status_code=503)
@@ -54,6 +55,9 @@ BLOCKED_IPS: set = set()
 
 @app.middleware("http")
 async def abuse_guard(request: Request, call_next):
+    if request.scope.get("path") == "/health":
+        # Must answer quickly even when the database (and so the ban list) is down.
+        return await call_next(request)
     # 0) hard IP ban (hardcoded set + persistent auto-bans from ip_bans)
     try:
         from services.ip_bans import client_ip, is_banned
@@ -86,7 +90,8 @@ async def abuse_guard(request: Request, call_next):
     try:
         path = request.scope.get("path", "") or ""
         if True:
-            ip = request.client.host if request.client else "?"
+            from services.ip_bans import client_ip as _rl_ip
+            ip = _rl_ip(request) or "?"
             now = _time.time()
             w = _RL.get(ip)
             if w is None or now - w[0] >= _RL_WINDOW:
@@ -233,17 +238,39 @@ if _TRAFFIC_LOG:
 
 # ─── Startup ─────────────────────────────────────────────────────────
 
+async def _seed_when_ready():
+    import asyncio as _asyncio
+    from services.db import db as _db
+    warned = False
+    while True:
+        try:
+            await _asyncio.wait_for(_db.command("ping"), 8)
+            break
+        except Exception as e:
+            if not warned:
+                print(f"[db] The database is not answering yet ({type(e).__name__}). "
+                      "Check MONGO_URI in server/.env; retrying every 10 seconds.")
+                warned = True
+            await _asyncio.sleep(10)
+    if warned:
+        print("[db] Database is answering now.")
+    await load_world()
+
+
 @app.on_event("startup")
 async def startup_event():
     """Load the 1.31.0-blaze world into an empty database (SEED_WORLD=1)."""
     import config as _cfg
     if getattr(_cfg, "SEED_DB", True):
-        await load_world()
+        # Seed once the database answers. Waiting here instead would keep the
+        # whole server (and /health) silent for as long as MongoDB is down.
+        import asyncio as _asyncio
+        _asyncio.get_running_loop().create_task(_seed_when_ready())
     else:
         print("[seed] Skipped (SEED_WORLD=0)")
     port = _cfg.SERVER_PORT
     print("=" * 60)
-    print(f"  Yeeps {_cfg.REQUIRED_CLIENT_VERSION} self-host server is READY")
+    print(f"  TrassEngine: Yeeps {_cfg.REQUIRED_CLIENT_VERSION} server is READY")
     print(f"  Listening on port {port}. Keep this window open while people play.")
     # Show the LAN address(es) to put in the APK's --server, so the host doesn't
     # have to go hunting for their IP.
@@ -258,7 +285,10 @@ async def startup_event():
             print(f"  Same Wi-Fi: build the APK with  --server http://{ip}:{port}")
     except Exception:
         pass
-    print("  Over the internet: use a Cloudflare tunnel (see the README).")
+    print("  Over the internet: start with --tunnel (free Cloudflare https address).")
+    _pw = (os.getenv("ADMIN_PASSWORD") or "").strip()
+    if _pw and _pw.lower() != "off":
+        print(f"  Control panel: http://127.0.0.1:{port}/panel  (password: ADMIN_PASSWORD in .env)")
     print("=" * 60)
 
 
@@ -266,6 +296,10 @@ async def startup_event():
 
 # Lambda routes (specific path pattern)
 app.include_router(lambda_router)
+
+# Host control panel (/panel); must come before the catch-all route below.
+from routers.panel_router import router as panel_router
+app.include_router(panel_router, prefix="/panel")
 
 
 # ─── Catch-all route ─────────────────────────────────────────────────
