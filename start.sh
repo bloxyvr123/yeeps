@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the Yeeps 1.31.0-blaze server on this PC (Linux / macOS).
+# Start the Yeeps 2.32.0-buddy server on this PC (Linux / macOS).
 #   ./start.sh            run the server (keep this window open)
 #   ./start.sh --tunnel   also open a free Cloudflare quick tunnel (https://....trycloudflare.com)
 # First run: creates server/.venv, installs requirements, creates server/.env.
@@ -31,10 +31,10 @@ if [ "$1" = "--tunnel" ]; then
   echo "================================================================"
   echo " Tunnel: ${URL:-(not ready, see server/tunnel.log)}"
   echo " Quick-tunnel addresses change every time. Put this one on test"
-  echo " headsets with the override file (see README), or use a named"
+  echo " build with configure_buddy_apk.py (see README), or use a named"
   echo " tunnel with your own domain for an address that never changes."
   echo "================================================================"
 fi
 
-echo "Server on port $PORT (Ctrl+C to stop). Editor: http://127.0.0.1:$PORT/editor"
+echo "Server on port $PORT (Ctrl+C to stop)."
 exec .venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port "$PORT"

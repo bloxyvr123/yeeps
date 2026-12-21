@@ -1,23 +1,78 @@
-# secrets and local state: never commit these
-server/.env
-server/.venv/
-server/data/
-server/logs/
-server/tunnel.log
+# Secrets and local host configuration; retain safe templates
+.env
+.env.*
+!.env.example
+!.env.*.example
+.aws/
+.ssh/
 tools/.keys/
 *.keystore
 *.jks
 *.pass
+*.pem
+*.key
+credentials.json
+service-account*.json
 
-# build outputs
+# Private handoffs, agent configuration and local planning history
+/HANDOFF.md
+/HANDOFF.local.md
+/.agents/
+/.codex/
+/.claude/
+/.mcp.json
+/docs/superpowers/
+
+# Runtime data, backups and captures
+/server/data/
+/server/logs/
+/logs/
+/backups/
+*.log
+*.pid
+*.dump
+*.bak
+headset-log*.txt
+logcat*.txt
+bnm_checkpoint.txt
+
+# APKs, extracted game assets and local SDK/emulator/build outputs
+/build/
+/dist/
+/data/
 *.apk
+*.aab
 *.idsig
-client/native/build/
-client/native/cmake_build/
-build/
+*.unity3d
+*.resource
+*.resS
+/client/native/build/
+/client/native/cmake_build/
+.cxx/
+.gradle/
+local.properties
 
-# python / os noise
+# Python environments and caches
+.venv/
+venv/
+env/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Editor, OS and temporary files
+.idea/
+.vscode/
 .DS_Store
 Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.tmp

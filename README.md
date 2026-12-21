@@ -1,198 +1,268 @@
-# Yeeps 1.31.0-blaze (self-host kit)
+# Yeeps Buddy — 2.32.0 self-host kit
 
-Run your own Yeeps 1.31.0-blaze server on your own PC, with your own Photon apps.
-Your players install an APK made for your server. Nothing here talks to anyone
-else's game server.
+Run a fan-made Yeeps private server on your own PC, with your own MongoDB database
+and Photon apps. Build a configured APK that installs separately as **Yeeps
+Buddy** (`com.BuddyGames.Buddy`). Based on Blaze's self-host kit and the inspected
+`live79-blaze.apk`; the actual game version is **2.32.0**, and Buddy reports
+**2.32.0-buddy** despite this repository's older 2.31.4 name.
 
-Join the Discord: https://discord.gg/VhFmdAyXGk
+APK: https://live.yeeps-tools.org/download/
 
-Thanks to @Mixid for the aws api!
+> **Early-stage project:** expect bugs, incomplete features and untested behavior.
+> Some parts have only been checked offline or against the backend. Passing tests
+> or a successful APK build do not mean everything works on a Quest. Back up your
+> database and signing key before updating; experiment on a separate test database.
 
-> **Status (kit1):** tested end to end, including a host running their own server and
-> playing on a headset. Problems or questions: ask in the Discord.
+## Made for Claude Code and Codex
 
-## Made for Claude
+Set this up with **[Claude Code](https://claude.com/claude-code)** or
+**[Codex](https://developers.openai.com/codex/)**. Download or clone this repository,
+open its folder in your assistant, and ask it to do the setup with you. You do not
+need to know Python or Android development.
 
-This kit is made to be set up with **[Claude Code](https://claude.com/claude-code)**, an
-AI assistant that works on your PC. You don't need to know Python or Android tools:
-the repo has a guide written for Claude (`CLAUDE.md`), and Claude follows it to do the
-setup with you.
+Claude Code starts with [CLAUDE.md](CLAUDE.md); Codex uses [AGENTS.md](AGENTS.md)
+([how Codex reads project instructions](https://developers.openai.com/codex/guides/agents-md)).
+Both point to the same current project guide. Example requests:
 
-1. Install Claude Code from https://claude.com/claude-code.
-2. Download this repo (green **Code** button > **Download ZIP**, then unzip it, or
-   `git clone` it) and open the folder in Claude Code.
-3. Ask it what you want, for example:
-   - "Set up my server and make my APK"
-   - "Help me make my Photon apps"
-   - "Let players on other networks join my server"
-   - "Put my song on a record"
-   - "Add a picture block of my dog"
-   - "I want maps"
+- "Read the project guide, set up my Buddy server, and help me build my APK."
+- "Help me configure my Photon Realtime and Voice apps."
+- "Help players outside my Wi-Fi connect to my server."
+- "Install the compact public world, keeping private saves intact."
+- "Help me add a GLB decoration or a music disc using the Buddy tools."
+- "Check my server and explain what still needs headset testing."
 
-Claude runs the steps on your own PC and tells you when it needs something from you
-(your Photon App IDs, a headset plugged in). The rest of this README is the same steps
-by hand, if you'd rather do it yourself.
+You supply the source APK, your Photon app IDs and any database credentials.
+Keep credentials in local configuration, not source files, public issues or
+shared logs. There is no admin website; administration currently uses the
+assistant and database tools.
 
-## What you get
+## What is included
 
-- **The APK** (in [Releases](../../releases)): the original Yeeps 1.31.0 game with
-  GameAnalytics tracking blocked, the version shown as "1.31.0-blaze", the BLAZE
-  block, and a news-board Discord button. No other added content.
-- **A server** that runs in a console window on your PC (`start.bat` on Windows,
-  `start.sh` on Linux/macOS): logins, the world, private worlds, moderation, and a
-  web editor at `/editor`.
-- **The 1.31 world layout**: Starter House, Playground, Blue House, the Wilds, the
-  tutorial, the Build-A-Map rooms and the rest, with **no maps built in them**: every
-  room starts empty. See [Maps](#maps).
-- **Tools** to make your APK, check your server, and add your own blocks and music.
+| Location | Purpose |
+| --- | --- |
+| `server/` | Python/FastAPI backend with MongoDB storage |
+| `tools/configure_buddy_apk.py` | Configure, patch, align, sign and verify the inspected 2.32 APK |
+| `tools/install_compact_world.py` | Explicit installation of Buddy's custom public rooms |
+| `tools/data/` | Offline custom GLB block and music-disc tools |
+| `tests/` | Backend, data and native-patch regression checks |
+| `client/native/` | Historical 1.31 native source; not a replacement library for Buddy |
 
-Not included: community worlds, live player lookups from real Yeeps, a Discord bot, or
-a Photon bot.
+APKs, game assets, signing keys, databases and Android/emulator downloads are not
+included. The patcher retains the supplied Unity 6000-compatible native library
+and Explorer, changes host settings, and disables optional remote feed/video/
+cosmetic downloads and remote-log uploads. The original APK stays unchanged.
 
-## What you need
+## 1. Start your server
 
-- A PC that stays on while people play (Windows, Linux or macOS).
-- **Python 3.11+**: on Windows get it from https://www.python.org/downloads/ and tick
-  "Add python.exe to PATH" (the "python" that opens the Microsoft Store doesn't work).
-- **A database**: [MongoDB Community Server](https://www.mongodb.com/try/download/community)
-  on the same PC (default settings are fine), or a free
-  [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) cluster.
-- **A free [Photon](https://dashboard.photonengine.com) account.**
-- **To make your APK: Java and Android build-tools.**
-  - Java: [Eclipse Temurin JDK](https://adoptium.net) (Windows: tick "Add to PATH").
-  - Android build-tools (`zipalign`, `apksigner`): install
-    [Android Studio](https://developer.android.com/studio) and add "Android SDK
-    Build-Tools" in its SDK Manager, or the command-line tools and run
-    `sdkmanager "build-tools;34.0.0"`. Then add the build-tools folder to PATH, or set
-    `ANDROID_HOME` (Windows: usually `%LOCALAPPDATA%\Android\Sdk`).
-- **Quest headsets** with developer mode, and [SideQuest](https://sidequestvr.com) or `adb`.
+Install **Python 3.11+** and **MongoDB Community Server**, or use MongoDB Atlas.
+On Windows, install Python from python.org with "Add python.exe to PATH" enabled.
+Start MongoDB first. From the repository folder:
 
-## Setup
-
-### 1. Make two Photon apps
-
-At https://dashboard.photonengine.com create a **PUN** app (Multiplayer Game, Photon PUN)
-and a **Voice** app (Photon Voice). Copy both App IDs. No custom authentication needed.
-
-### 2. Start the server
-
-Windows: double-click `start.bat`. Linux/macOS: `./start.sh`.
-
-The first run installs the Python packages and creates `server/.env` with a random
-editor password (shown in the window). Then edit `server/.env`:
-
-- `MONGO_URI`: leave the default for a local MongoDB, or paste your Atlas connection string.
-- `PUBLIC_BASE_URL`: the address players' headsets will use (see step 3).
-
-Close the window and start it again after editing `.env`. Keep it open while people play.
-
-Check it: `python tools/smoke_test.py http://127.0.0.1:8000 --editor-password <password>`
-should end with `ALL PASS`.
-
-### 3. Pick your server's address
-
-The headsets need to reach your PC. Pick one:
-
-- **Same Wi-Fi only:** `http://<your PC's local IP>:8000`, e.g. `http://192.168.1.20:8000`
-  (Windows: `ipconfig` shows it). Your firewall must allow the port: Windows asks the
-  first time the server starts (allow "Private networks"); on Linux with ufw run
-  `sudo ufw allow 8000/tcp`.
-- **Over the internet, fixed address (best):** a Cloudflare named tunnel with your own
-  domain, e.g. `https://yeeps.your-domain.com`, pointed at `http://127.0.0.1:8000`
-  (see Cloudflare's "Create a tunnel" guide).
-- **Quick internet test:** `start.bat --tunnel` / `./start.sh --tunnel` opens a free
-  `https://....trycloudflare.com` address (Windows: `winget install --id Cloudflare.cloudflared`
-  first). It changes every time, so use it only for testing (see "Override file").
-
-Put the same address in `PUBLIC_BASE_URL` in `server/.env`.
-
-### 4. Make your APK
-
-Download `Yeeps-1.31.0-blaze-kit1.apk` from Releases, then:
-
-```
-python tools/configure_apk.py --apk Yeeps-1.31.0-blaze-kit1.apk --server http://192.168.1.20:8000 --photon-app-id <PUN app id> --photon-voice-app-id <Voice app id>
+```bash
+# Linux / macOS
+bash start.sh
 ```
 
-It writes your settings into the APK and signs it with your own key (created in
-`tools/.keys/` the first time: keep that folder, or later APKs won't install over
-earlier ones). The output is `Yeeps-1.31.0-blaze-<your server>.apk`.
-
-### 5. Install it on each headset
-
-With SideQuest, or `adb install -r <your apk>`. If another Yeeps build is already
-installed, uninstall it first: a different signing key can't update it.
-
-### 6. Use the editor
-
-Open `<your server>/editor` and sign in with `EDITOR_PASSWORD` from `server/.env`:
-players, bans, kicks, the news board, rooms, maps, disks, and more.
-
-## Maps
-
-The kit has no map builds. To get maps, use
-[YeepsMapLoader](https://github.com/Blazeisodd/YeepsMapLoader) (a Unity tool that loads
-real Yeeps rooms), then paste the room's block list (JSON) into **Maps > Import a map
-into a room** in the editor. Blocks that don't exist in 1.31 are dropped on import.
-You can also build in game: set `UNLOCK_ALL_MODES=1` in `.env` and restart while you
-build. Then anyone can switch rooms to creative and their builds are saved, so turn
-it off again when your maps are done (rooms are editor-only otherwise).
-
-## Your own music (disks)
-
-- **Easiest, no new APK:** the editor's **Disks** tab. Pick a record, pick an audio
-  file (mp3, ogg, wav, ...) and Upload: every player hears it on that record the next
-  time they start the game. Your browser converts it to WAV (OGG is sent as is); about
-  4 minutes fit.
-- **Inside the APK (permanent):**
-  ```
-  python tools/data/extract_data.py Yeeps-1.31.0-blaze-kit1.apk data
-  python tools/data/bake_disk.py data --list
-  python tools/data/bake_disk.py data --clip SuburbTheme --audio song.mp3 --art recordArtTexture_suburbTheme --label cover.png
-  python tools/configure_apk.py ... --data data
-  ```
-
-## Your own blocks (prefabs)
-
-Add a picture block (a cube with your picture on every side):
-
-```
-python tools/data/extract_data.py Yeeps-1.31.0-blaze-kit1.apk data
-python tools/data/add_picture_block.py data/data.unity3d data/data.unity3d --key 1x1_stuffedMyDog --name "My Dog" --image dog.png
-python tools/configure_apk.py ... --data data
+```bat
+rem Windows Command Prompt
+start.bat
 ```
 
-Then give players the block: in the editor add the key (here `1x1_stuffedMyDog`) to
-`ownedPatterns` (Default player data for new players, or each player).
+First run creates `server/.venv`, installs dependencies and creates `server/.env`
+with a random `DEVICE_KEY_PEPPER`. Keep the terminal open. If MongoDB connection
+fails, edit `MONGO_URI` in `server/.env` and restart. Buddy defaults:
 
-**The BLAZE block** (`1x5x2_stuffedTextBlaze`) is only for players with the `blaze`
-role: give it to someone in the editor (Players tab, roleKeys).
-
-## Override file (testing)
-
-A headset can use a different server without a new APK. Put a file named
-`blaze-config.txt` at `/sdcard/Android/data/com.TrassGames.Yeeps/files/` with:
-
-```
-server=https://whatever.trycloudflare.com
-photon_app_id=<PUN app id>
-photon_voice_app_id=<Voice app id>
+```ini
+MONGO_URI=mongodb://127.0.0.1:27017
+DB_NAME=Yeeps232Buddy
+CLIENT_PROFILE=buddy232
+REQUIRED_CLIENT_VERSION=2.32.0-buddy
 ```
 
-`python tools/configure_apk.py ... --settings-only` prints this file for you.
+For Atlas, use your own connection string. Use a separate Buddy database.
+Existing `.env` files and records are preserved, so update old settings yourself.
+Keep the generated pepper stable. Other settings are explained in
+[server/.env.example](server/.env.example).
 
-## Troubleshooting
+Open `http://127.0.0.1:8000/health` to check database connectivity and the selected
+client version. Use your chosen port throughout if you changed `PORT`.
 
-- **"address already in use" when the server starts:** another program uses port 8000.
-  Set `PORT=8001` (or any free port) in `server/.env`, and use that port in
-  `PUBLIC_BASE_URL` and in the APK's `--server`.
-- **"Install Python 3.11 or newer"** on Windows: install it from python.org with
-  "Add python.exe to PATH" ticked, then open a new window.
-- **The game can't reach the server:** check `PUBLIC_BASE_URL`, the `--server` you built
-  the APK with, and your firewall. From the headset's network,
-  `<server>/health` should answer.
+In a second terminal, activate the environment for subsequent Python commands:
 
-## Disclaimer
+```bash
+# Linux / macOS
+source server/.venv/bin/activate
+```
 
-A fan-made private server project. Not affiliated with or endorsed by Trass Games or
-Yeeps. Don't use it to cheat in, or harm, the real game.
+```bat
+rem Windows Command Prompt
+server\.venv\Scripts\activate.bat
+```
+
+Check the running server:
+
+```bash
+python tools/smoke_test.py http://127.0.0.1:8000
+```
+
+Expect `ALL PASS`. This creates a test account and checks HTTP/backend behavior;
+Photon joins, Voice and headset rendering need separate testing.
+
+## 2. Install the compact public world
+
+Startup seeds the base layout and catalogs without original production map
+builds. For Buddy's custom public spaces, explicitly run against your Buddy
+database after startup, using the activated environment:
+
+```bash
+python tools/install_compact_world.py
+```
+
+Public Hub connects to Welcome, Playground, Wilds and private worlds. The three
+hub/play rooms contain generated builds. **Wilds is empty temporary creative
+space (`noSave=1`); use private worlds for persistent builds.** These are custom
+Buddy spaces, not copies of production maps.
+
+The installer backs up affected public records under `build/backups/`, verifies
+private data is unchanged, and preserves edits if already installed. It does not
+migrate later generator changes into existing installs. Older installs with
+incorrect Wilds flags need a targeted, backed-up update; see the project guide.
+Reopen the game after changing room settings.
+
+## 3. Configure Photon and your server address
+
+Create your own **Photon Realtime/PUN** and **Photon Voice** apps. Configure the
+Realtime app's Custom Authentication URL to your publicly reachable server base
+URL, ending in `/`. Allow anonymous clients in both apps' authentication settings.
+Use your own app IDs in the APK builder.
+
+Photon Cloud needs a **public HTTPS** callback even when your headset uses LAN
+HTTP. `127.0.0.1` is only for checks on the host PC; headsets need its reachable
+LAN address or public URL. For remote players, use a stable HTTPS endpoint such
+as a named tunnel or hosted reverse proxy. Keep MongoDB private.
+
+With `cloudflared` installed, `bash start.sh --tunnel` or `start.bat --tunnel`
+prints a temporary HTTPS address. Quick-tunnel addresses change on restart;
+update Photon authentication and rebuild the APK when the address changes.
+Allow Python through your firewall as needed.
+
+## 4. Build your Buddy APK
+
+Supply a `live79-blaze.apk` that contains the original Blaze native library. It
+is not bundled or downloaded by these scripts. The APK file does not need to
+match the published hash exactly: re-signed or repacked copies are accepted,
+and the sidecar records the actual source hash. The published reference SHA256
+is informational only:
+
+```text
+21e203194d07a20a68f37b4d34d74ab2c34e94077f38ae26d9caf90c8e37a905
+```
+
+The builder still checks the contents it patches and refuses an incompatible
+`libBNMExplorer.so`. Do not use an already-patched Buddy APK or inject the
+historical 1.31 native library.
+
+Install a JDK (`keytool`) and Android SDK Build-Tools 35 (`zipalign`, `apksigner`).
+Put the tools on PATH or set `ANDROID_HOME` to your SDK. In the active environment:
+
+```bash
+python -m pip install -r tools/requirements-buddy-apk.txt
+```
+
+The following single-line command works in Bash or Windows Command Prompt;
+replace the path, server and app-ID placeholders:
+
+```text
+python tools/configure_buddy_apk.py --apk "/path/to/live79-blaze.apk" --server https://YOUR-SERVER-HOST --photon-app-id YOUR-REALTIME-APP-ID --photon-voice-app-id YOUR-VOICE-APP-ID
+```
+
+Default output: `build/Yeeps-2.32.0-buddy.apk`. Optional `--photon-region eu`
+sets both apps to the same fixed region; blank selects automatically.
+The builder patches native/Unity settings, package/version and network policy,
+preserves ZIP compression, aligns, signs and verifies. A JSON sidecar records
+its checksum and static verification state.
+
+Back up `tools/.keys/yeeps-buddy.keystore` **and its `.pass` file** privately.
+They identify your app for future updates and are ignored by Git. Losing them
+can force an uninstall to change signers, removing local app data. Buddy does
+not read the old `blaze-config.txt`; rebuild when endpoints or Photon IDs change.
+`tools/configure_apk.py` is for the historical 1.31 kit only.
+
+## 5. Install and test on Quest
+
+Install with SideQuest, or enable developer mode/USB debugging and run:
+
+```bash
+adb install -r build/Yeeps-2.32.0-buddy.apk
+```
+
+Launch **Yeeps Buddy**. Leave the original `com.TrassGames.Yeeps` installation
+alone. The separate package uses a sideload fallback when Meta user lookup fails;
+this is a private-server identity, not proof of a Meta-authenticated user.
+
+Keep the server console visible. Check login and spawning, public-room travel,
+private-world placement/save/relaunch, then a second player's join and Voice.
+The game may pause when the headset is not worn. Never automate a headset power
+button press. Capture fresh logs before changing settings after a failure:
+
+```bash
+adb logcat -d -v threadtime -s Unity BNMExplorer MYDBG AndroidRuntime > headset-log.txt
+adb pull /sdcard/Android/data/com.BuddyGames.Buddy/files/bnm_checkpoint.txt
+```
+
+Logs may contain login data, device keys and personal details; redact before
+sharing. Refract can assist development but is not bundled or required, and
+emulator testing does not replace headset testing.
+
+## Current testing limits
+
+- Regression checks exist, including APK checks requiring the source APK and
+  an interaction-asset check requiring generated custom data.
+- Startup has been observed in Refract. Private-world placement/save/load and
+  return to Public Hub were reported working on Quest in this development setup.
+- Wilds joins with actual Creative state in Refract; placement/removal there
+  remains unverified.
+- Fumo placement was reported working; pickup after its asset repair still
+  needs headset testing. Custom-disc playback, all public routes, full cosmetics,
+  moderator UI and multiplayer/Voice need further testing. Photon Voice
+  authentication errors remain open.
+- Modern remote-backed features are incomplete. Owning a pattern does not prove
+  its associated feature works. See [public status](docs/STATUS.md).
+
+## Custom blocks and music
+
+See [tools/data/README.md](tools/data/README.md) for supported GLB inputs,
+named block/music-disc commands, attribution and packaging with `--data`.
+Players need matching updated APKs and explicit ownership of custom pattern keys.
+Do not grant unknown custom keys to players using older APKs.
+
+## Development and publishing
+
+```bash
+python -m pip install -r tests/requirements.txt
+python -m unittest discover -s tests -v
+```
+
+Set `BUDDY_SOURCE_APK` to the original APK to enable APK-specific checks. Set
+`BUDDY_CUSTOM_DATA` to the complete generated Fumo asset folder for its tag/collider
+check. These local inputs are absent from Git. Run the HTTP smoke test with a
+real Mongo-backed server after backend changes.
+
+Read [the shared project guide](docs/PROJECT_GUIDE.md) and
+[public status](docs/STATUS.md) before changing code. Technical evidence is in
+[docs/apk-inspection/](docs/apk-inspection/). The
+[original 1.31 guide](docs/legacy-1.31-README.md) is historical reference.
+Legacy requires `CLIENT_PROFILE=legacy`, `DB_NAME=Yeeps131` and
+`REQUIRED_CLIENT_VERSION=1.31.0-blaze` in a separate environment/database.
+
+Before publishing, review `git status --short`, `git diff --check` and the exact
+staged diff. `.gitignore` excludes local handoffs, credentials, signing files,
+APKs/assets, environments, databases, logs and backups. It cannot hide files
+already tracked by Git. Never publish private account allowlists or raw logs.
+
+## Credits
+
+Based on Blaze's Yeeps self-host kit and APK work. Thanks to **@Mixid** for the
+AWS API work. Original community Discord: https://discord.gg/VhFmdAyXGk.
+Third-party code retains its existing notices; model attribution is in the
+content guide. Fan-made project; not affiliated with Trass Games or Yeeps.

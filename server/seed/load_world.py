@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from services.db import rooms, room_maps, maps, globals_col, bundles
+from services.client_profile import seed_document
 
 WORLD = Path(__file__).parent / "world"
 
@@ -33,11 +34,18 @@ async def load_world() -> dict:
         docs = json.loads(path.read_text(encoding="utf-8"))
         n = 0
         for doc in docs:
+            doc = seed_document(fname.split(".")[0], doc)
             if not doc.get(key):
                 continue
             res = await col.update_one({key: doc[key]}, {"$setOnInsert": doc}, upsert=True)
             n += 1 if res.upserted_id is not None else 0
         added[fname.split(".")[0]] = n
+    from config import IS_BUDDY
+    if IS_BUDDY:
+        from services.client_profile import block_catalog
+        from services.role_locks import ROLE_LOCKED_PATTERNS
+        await globals_col.update_one({"key": "techweb_items"}, {"$setOnInsert": {
+            "key": "techweb_items", "value": [k for k in block_catalog() if k not in ROLE_LOCKED_PATTERNS]}}, upsert=True)
     print(f"[seed] world loaded (new documents): {added}")
     return added
 

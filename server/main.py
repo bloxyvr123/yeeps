@@ -19,28 +19,36 @@ from fastapi.responses import Response, JSONResponse
 
 from routers.lambda_router import router as lambda_router
 from routers.dynamo_router import router as dynamo_router
-from routers.editor_router import router as editor_router
 from seed.load_world import load_world
 from services.replay_log import lookup_replay
 from services.db import accounts, globals_col
 
-app = FastAPI(title="Yeeps v1 Private Server")
+app = FastAPI(title="Yeeps Buddy Private Server")
+
+
+@app.get("/health")
+async def health():
+    from config import CLIENT_PROFILE, REQUIRED_CLIENT_VERSION
+    from services.db import db
+    try:
+        await db.command("ping")
+    except Exception:
+        return JSONResponse({"status": "database unavailable", "profile": CLIENT_PROFILE,
+                             "clientVersion": REQUIRED_CLIENT_VERSION}, status_code=503)
+    return {"status": "ok", "profile": CLIENT_PROFILE, "clientVersion": REQUIRED_CLIENT_VERSION}
 
 # ── Abuse protection ─────────────────────────────────────────────────────────
 # Stop the MongoDB from being flooded by a public client spamming logins/saves:
 # a per-IP request rate limit plus a request-body size cap. In-memory state
 # (fine for a single Render instance); generous enough for normal play and the
-# burst of calls at room-load. The editor + Discord endpoints are exempt.
+# burst of calls at room-load.
 import time as _time
-from services.build_gate import outdated_message
 _RL: dict = {}                          # ip -> [window_start, count]
 _RL_MAX = 600                           # max requests per window per IP
 _RL_WINDOW = 60                         # window seconds
 _MAX_BODY = 12 * 1024 * 1024            # 12 MB max request body
-_MAX_VIDEO_BODY = 100 * 1024 * 1024     # editor video uploads (Cloudflare's own cap is 100 MB)
 
-# Hardcoded IP bans (bans made from the editor live in services/ip_bans.py).
-# 81.141.248.32 ("giggleshitter") was lifted on 2026-10-10 at the owner's request.
+# Hardcoded IP bans (other IP bans live in services/ip_bans.py).
 BLOCKED_IPS: set = set()
 
 
@@ -70,17 +78,14 @@ async def abuse_guard(request: Request, call_next):
     # 1) reject oversized bodies outright
     try:
         cl = request.headers.get("content-length")
-        lim = _MAX_BODY
-        if request.method == "POST" and (request.scope.get("path") or "").startswith("/editor/api/video"):
-            lim = _MAX_VIDEO_BODY       # editor-only (login checked before the body is read)
-        if cl and int(cl) > lim:
+        if cl and int(cl) > _MAX_BODY:
             return JSONResponse({"message": "Payload too large"}, status_code=413)
     except Exception:
         pass
-    # 2) per-IP rate limit on game traffic (skip admin editor + discord bot)
+    # 2) per-IP rate limit on game traffic
     try:
         path = request.scope.get("path", "") or ""
-        if "/editor" not in path and "/discord" not in path:
+        if True:
             ip = request.client.host if request.client else "?"
             now = _time.time()
             w = _RL.get(ip)
@@ -179,7 +184,7 @@ class _QuietPolls(logging.Filter):
 
 
 logging.getLogger("uvicorn.access").addFilter(_QuietPolls())
-_TRAFFIC_SKIP = ("/editor", "/client/", "/download", "/discord")
+_TRAFFIC_SKIP = ("/download",)
 
 
 async def log_http_traffic(request: Request, call_next):
@@ -236,9 +241,24 @@ async def startup_event():
         await load_world()
     else:
         print("[seed] Skipped (SEED_WORLD=0)")
+    port = _cfg.SERVER_PORT
     print("=" * 60)
-    print("  Yeeps 1.31.0-blaze self-host server is READY")
-    print(f"  Game API + editor: {_cfg.PUBLIC_BASE_URL}   (editor: /editor)")
+    print(f"  Yeeps {_cfg.REQUIRED_CLIENT_VERSION} self-host server is READY")
+    print(f"  Listening on port {port}. Keep this window open while people play.")
+    # Show the LAN address(es) to put in the APK's --server, so the host doesn't
+    # have to go hunting for their IP.
+    try:
+        import socket
+        ips = sorted({ai[4][0] for ai in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                      if not ai[4][0].startswith("127.")})
+        if not ips:
+            s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s_.connect(("8.8.8.8", 80)); ips = [s_.getsockname()[0]]; s_.close()
+        for ip in ips:
+            print(f"  Same Wi-Fi: build the APK with  --server http://{ip}:{port}")
+    except Exception:
+        pass
+    print("  Over the internet: use a Cloudflare tunnel (see the README).")
     print("=" * 60)
 
 
@@ -246,38 +266,6 @@ async def startup_event():
 
 # Lambda routes (specific path pattern)
 app.include_router(lambda_router)
-
-# Player data editor UI — must be registered before the catch-all
-app.include_router(editor_router, prefix="/editor")
-
-
-# Public feed the 1.31 APK polls: announcements + remote disk audio
-from routers.client_router import router as client_router
-app.include_router(client_router)
-
-
-# ─── Debug: dump recent redirected traffic ──────────────────────────
-@app.get("/debug/traffic")
-async def debug_traffic(request: Request, n: int = 60, q: str = ""):
-    """Return the last N request/response blocks from http_traffic.log.
-    Optional substring filter q (case-insensitive) keeps only blocks that
-    mention it (e.g. q=G2_Rooms or q=Master)."""
-    # Was public and read the whole (multi-GB) file: editor login required now,
-    # and only the last 4 MB is read.
-    from routers.editor_router import _authed_name
-    if not _TRAFFIC_LOG or not _authed_name(request):
-        return JSONResponse(content={"detail": "Not Found"}, status_code=404)
-    try:
-        with HTTP_LOG_FILE.open("rb") as f:
-            f.seek(0, 2); f.seek(max(0, f.tell() - 4 * 1024 * 1024))
-            text = f.read().decode("utf-8", errors="replace")
-    except Exception as e:
-        return JSONResponse(content={"error": str(e), "blocks": []})
-    blocks = [b for b in text.split("=" * 80) if b.strip()]
-    if q:
-        ql = q.lower()
-        blocks = [b for b in blocks if ql in b.lower()]
-    return JSONResponse(content={"count": len(blocks), "blocks": blocks[-n:]})
 
 
 # ─── Catch-all route ─────────────────────────────────────────────────
@@ -308,39 +296,10 @@ async def _log_photon_auth(account_id: str, allowed: bool, request, extra: dict 
         print(f"[photon] auth log failed: {_e}")
 
 
-async def _bot_photon_auth(q, request):
-    """Photon custom auth for the owner's local bot (yeeps-bot). Wrong/disabled
-    key -> the same covert deny a modified client gets."""
-    import hmac as _hm
-    from config import BOT_KEY, COVERT_DENY_MESSAGE
-    if not BOT_KEY or not _hm.compare_digest(str(q.get("botKey")), BOT_KEY):
-        print("[photon] bot auth DENIED (bad key)")
-        return JSONResponse(content={"ResultCode": 2, "Message": COVERT_DENY_MESSAGE})
-    try:
-        n = min(max(int(q.get("botId") or 1), 1), 9)
-    except ValueError:
-        n = 1
-    aid = f"o_99000000000000{n:02d}"
-    name = re.sub(r"[^A-Za-z0-9_ .-]", "", str(q.get("botName") or "BlazeBot"))[:24] or "BlazeBot"
-    if not await accounts.find_one({"accountID": aid}, {"_id": 1}):
-        from handlers.login import DEFAULT_ACCOUNT, _server_time
-        acc = dict(DEFAULT_ACCOUNT)
-        ov = await globals_col.find_one({"key": "default_account_override"}, {"_id": 0, "value": 1})
-        if ov and isinstance(ov.get("value"), dict):
-            acc.update(ov["value"])
-        acc.update({"accountID": aid, "displayName": name, "isBot": 1, "firstLogin": _server_time()})
-        await accounts.insert_one(acc)
-        print(f"[photon] created bot account {aid} ({name})")
-    elif q.get("botName"):
-        await accounts.update_one({"accountID": aid}, {"$set": {"displayName": name}})
-    await _log_photon_auth(aid, True, request, {"via": "bot"})
-    return JSONResponse(content={"ResultCode": 1, "UserId": f"{aid}$VR${name}"})
-
-
 async def _photon_auth_denied(account_id: str, request) -> str | None:
     """Return a deny MESSAGE if this connection must be rejected at Photon
-    custom-auth, else None. Rejects banned account / IP / name, AND outdated or
-    modified builds (e.g. coslink's dev-menu clone).
+    custom-auth, else None. Rejects a banned account / IP / name, a banned or
+    unbound headset, and the "game closed" switch.
 
     Enforcing the build check HERE matters: a patched client can ignore the
     client-side login isolation (GetHasPermissionToJoinRoom), but it cannot join
@@ -349,10 +308,7 @@ async def _photon_auth_denied(account_id: str, request) -> str | None:
     hardcoded "1.19.0" in every build); we deny on a POSITIVE mismatch against the
     current build's hash, and never when no hash has been seen (no false
     positives for not-yet-attested clients)."""
-    from config import (ALLOWED_ATTEST_HASHES, RETIRED_ATTEST_HASHES,
-                        REQUIRED_CLIENT_VERSION, COVERT_DENY_MESSAGE,
-                        SHADOW_BAN_IDS, SHADOW_BAN_IPS,
-                        ENFORCE_CLIENT_TOKEN, valid_client_tokens)
+    from config import COVERT_DENY_MESSAGE, SHADOW_BAN_IDS, SHADOW_BAN_IPS
     try:
         from services.ip_bans import is_banned, client_ip
         ip = client_ip(request)
@@ -414,58 +370,6 @@ async def _photon_auth_denied(account_id: str, request) -> str | None:
                         return "You are banned."
                 except Exception:
                     pass
-        # Build gate: reject outdated/modified builds at the one layer a patched
-        # client can't bypass. Denied COVERTLY — a modified client just sees a
-        # generic connection failure and can't tell its build was detected (so it
-        # can't learn to spoof the hash). Honest outdated players already get a
-        # clear "update" message on the LOGIN path, so this doesn't strand them.
-        # Use ONLY the live hash from THIS auth request (the GET join/heartbeat
-        # auth carries it). No stored-attestHash fallback: a stale stored hash
-        # from a build the account previously ran would false-positive. Deny only
-        # a hash positively present and not on the allowlist.
-        # APK build/integrity gate, from the tag this session's login recorded
-        # (services/build_gate.py). Modified native libs -> covert; old/missing
-        # build -> clear update message.
-        try:
-            from services.build_gate import enforced as _benforced
-            from services.build_gate import current_status as _cur_status
-            _bst = _cur_status(adoc or {})
-            if _benforced() and _bst == "modified":
-                print(f"[photon] build DENIED(covert, modified libs) {account_id}")
-                return COVERT_DENY_MESSAGE
-            if _benforced() and _bst == "outdated":
-                return outdated_message()
-            # "require newest build" testing toggle: deny Photon to any client
-            # not on the required build so they can't hold a CCU slot mid-test.
-            from services.build_gate import require_build as _req_build, require_blocks as _req_blocks
-            _reqb = await _req_build()
-            if _benforced() and _req_blocks(str((adoc or {}).get("clientBuildTag") or ""), _reqb):
-                return outdated_message()
-        except Exception as _e:
-            print(f"[photon] build gate error: {_e}")
-        live = str(request.query_params.get("summaryHash") or "").strip().upper()
-        from config import ENFORCE_ATTEST_HASH
-        if live and live not in ALLOWED_ATTEST_HASHES and not ENFORCE_ATTEST_HASH:
-            print(f"[photon] attest OBSERVE {account_id}: {live}")
-        elif live and live not in ALLOWED_ATTEST_HASHES:
-            if live in RETIRED_ATTEST_HASHES:
-                print(f"[photon] build DENIED(retired 1.19) {account_id}")
-                return outdated_message()
-            print(f"[photon] build DENIED(covert) {account_id}: attest {live} not allowed")
-            return COVERT_DENY_MESSAGE
-        # Rotating client token: the real build sends `ct` (a 6-digit code that
-        # changes hourly from a shared secret). While ENFORCE is off we only
-        # OBSERVE (log) so you can confirm the token-client is live for everyone
-        # before switching enforcement on; when on, a missing/stale token is a
-        # covert deny. Deliberately last, so banned/outdated get their own result.
-        tok = str(request.query_params.get("ct") or "").strip()
-        if ENFORCE_CLIENT_TOKEN:
-            if tok not in valid_client_tokens():
-                print(f"[photon] token DENIED(covert) {account_id}: ct='{tok}'")
-                return COVERT_DENY_MESSAGE
-        elif tok:
-            ok = tok in valid_client_tokens()
-            print(f"[photon] token OBSERVE {account_id}: ct='{tok}' valid={ok}")
     except Exception as e:
         print(f"[photon] auth check failed for {account_id}: {e}")
     return None
@@ -490,8 +394,6 @@ async def catch_all(request: Request, path: str = ""):
     # ── 1. Photon Auth: GET / with query string ──
     if method == "GET" and path == "" and str(request.query_params):
         q = request.query_params
-        if q.get("botKey") is not None:
-            return await _bot_photon_auth(q, request)
         account_id = q.get("UserId") or q.get("userId") or q.get("accountID") or "o_0"
         # The client's integrity/attestation heartbeat arrives here too, carrying
         # summaryHash — a per-BUILD signature (the current build's libBNMExplorer.so

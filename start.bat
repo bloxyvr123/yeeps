@@ -1,5 +1,5 @@
 @echo off
-rem Start the Yeeps 1.31.0-blaze server on this PC (Windows).
+rem Start the Yeeps 2.32.0-buddy server on this PC (Windows).
 rem   start.bat            run the server (keep this window open)
 rem   start.bat --tunnel   also open a free Cloudflare quick tunnel in a second window
 rem First run: creates server\.venv, installs requirements, creates server\.env.
@@ -23,6 +23,6 @@ if /i "%~1"=="--tunnel" (
   echo Quick-tunnel addresses change every time; see README for a fixed address.
 )
 
-echo Server on port %PORT% (close this window to stop). Editor: http://127.0.0.1:%PORT%/editor
+echo Server on port %PORT% (close this window to stop).
 .venv\Scripts\python -m uvicorn main:app --host 0.0.0.0 --port %PORT%
 pause
