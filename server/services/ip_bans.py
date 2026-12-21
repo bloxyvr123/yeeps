@@ -10,6 +10,7 @@ IP ban store with persistence + auto-ban on repeated editor-login failures.
   that gets the editor password wrong MORE THAN _FAIL_LIMIT times is auto-banned.
 """
 
+import os
 import time
 
 from services.db import globals_col
@@ -29,13 +30,19 @@ def client_ip(request) -> str:
     client-sent one, so its first hop is attacker-controlled). Fall back to the
     first X-Forwarded-For hop (Render), then the socket peer."""
     try:
-        cf = request.headers.get("cf-connecting-ip")
-        if cf:
-            return cf.strip()
-        xff = request.headers.get("x-forwarded-for")
-        if xff:
-            return xff.split(",")[0].strip()
-        return request.client.host if request.client else ""
+        peer = request.client.host if request.client else ""
+        # Only a proxy on this PC (cloudflared, a local reverse proxy) or one the
+        # host vouches for (TRUST_PROXY_HEADERS=1, e.g. Render) may name the
+        # client. A player connecting directly could otherwise send a made-up
+        # header to dodge an IP ban or the rate limit.
+        if peer in ("127.0.0.1", "::1", "localhost") or os.getenv("TRUST_PROXY_HEADERS", "0") == "1":
+            cf = request.headers.get("cf-connecting-ip")
+            if cf:
+                return cf.strip()
+            xff = request.headers.get("x-forwarded-for")
+            if xff:
+                return xff.split(",")[0].strip()
+        return peer
     except Exception:
         return ""
 

@@ -1,9 +1,8 @@
 """
 In-game moderation: g2_moderatorBanAccount / g2_moderatorWarnAccount.
 
-The client's mod menu calls these on the server, but every player has the
-`moderator` role from the default loadout, so WITHOUT a gate any player could
-ban anyone. We only apply a ban/warn when the acting account is real staff
+The client's mod menu calls these on the server. Role badges alone must not
+authorize moderation. We only apply a ban/warn when the acting account is staff
 (MOD_STAFF allowlist); everyone else gets a silent no-op success.
 
 A ban sets `adminBlocked` (the existing block switch login.py already serves as
@@ -18,8 +17,7 @@ from datetime import datetime, timedelta, timezone
 from services.db import accounts
 
 # Who can actually ban/warn in game. ONLY these accounts (env MOD_STAFF,
-# comma-separated account IDs); every other player's ban/warn is a silent no-op
-# (everyone has the moderator role from the default loadout).
+# comma-separated account IDs); every other player's ban/warn is a silent no-op.
 MOD_STAFF = set(filter(None, (os.getenv("MOD_STAFF") or "").replace(" ", "").split(",")))
 
 
@@ -46,7 +44,14 @@ async def _staff_check(body: dict) -> str:
     # build the staff account last logged in with.
     doc = await accounts.find_one({"accountID": mod}, {"_id": 0, "clientBuildTag": 1, "clientBuildStatus": 1})
     if current_status(doc) != "ok":
-        return "not on the current game build"
+        # live79 has no legacy /c/<build-tag>/ protocol. Hosts may explicitly
+        # approve an untagged Buddy staff account after installing their APK.
+        # This never bypasses the staff allowlist or bound-headset proof, and
+        # never accepts an explicitly outdated/modified tag.
+        from config import IS_BUDDY
+        untagged_staff = set(filter(None, (os.getenv("MOD_UNTAGGED_STAFF") or "").replace(" ", "").split(",")))
+        if not (IS_BUDDY and mod in untagged_staff and not (doc or {}).get("clientBuildTag")):
+            return "not on the current game build"
     return ""
 
 

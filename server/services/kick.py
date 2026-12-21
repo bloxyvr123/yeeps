@@ -75,7 +75,8 @@ async def kick_wrong_build(reason: str = "") -> list[str]:
     if wrong:
         from config import REQUIRED_CLIENT_VERSION
         reason = (reason or "").strip() or (
-            f"Wrong game version. Install the latest {REQUIRED_CLIENT_VERSION} APK.")
+            "Wrong game version. Install the latest APK from your host." if REQUIRED_CLIENT_VERSION == "auto"
+            else f"Wrong game version. Install the latest {REQUIRED_CLIENT_VERSION} APK.")
         await accounts.update_many(
             {"accountID": {"$in": wrong}},
             {"$set": {"pendingKick": 1, "kickReason": reason, "shouldForceRefresh": 1}})

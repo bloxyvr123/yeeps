@@ -31,6 +31,24 @@ from services.dynamo_types import unwrap_key, unwrap_attribute_updates, wrap_ite
 from services.property_defaults import default_for_property
 from services.mapsync_serializer import serialize_blocks
 from config import REQUIRED_CLIENT_VERSION
+from services.client_profile import account_view, room_defaults
+
+
+def _requested_attributes(body: dict) -> list:
+    """The modern AWS SDK uses projections rather than AttributesToGet."""
+    if body.get("AttributesToGet"):
+        return body["AttributesToGet"]
+    aliases = body.get("ExpressionAttributeNames") or {}
+    expression = body.get("ProjectionExpression") or ""
+    return [aliases.get(name.strip(), name.strip())
+            for name in expression.split(",") if name.strip()]
+
+
+def _profile_view(table: str, doc: dict) -> dict:
+    if table == "G2_Accounts":
+        return account_view(doc)
+    defaults = room_defaults() if table == "G2_Rooms" else {}
+    return {**defaults, **doc}
 
 
 # Community worlds (c_<name>) are not part of the self-host kit: the owner's
@@ -452,7 +470,7 @@ async def handle_get_item(body: dict) -> tuple[str, dict]:
     """Handle DynamoDB GetItem operation."""
     table_name = body.get("TableName", "")
     key = body.get("Key", {})
-    attrs_to_get = body.get("AttributesToGet", [])
+    attrs_to_get = _requested_attributes(body)
     requested_attrs = list(attrs_to_get)
 
     collection = get_collection(table_name)
@@ -474,6 +492,7 @@ async def handle_get_item(body: dict) -> tuple[str, dict]:
     if table_name == "G2_Globals" and query.get("key") in PRIVATE_GLOBAL_KEYS:
         doc = None
     if doc:
+        doc = _profile_view(table_name, doc)
         if table_name == "G2_Accounts" and isinstance(doc, dict):
             doc = public_view(_role_locked_view(doc))
         item = wrap_item(doc, requested_attrs if requested_attrs else None)
@@ -551,7 +570,7 @@ async def handle_batch_get_item(body: dict) -> tuple[str, dict]:
     for table_name, table_req in request_items.items():
         collection = get_collection(table_name)
         keys = table_req.get("Keys", [])
-        attrs_to_get = table_req.get("AttributesToGet", [])
+        attrs_to_get = _requested_attributes(table_req)
 
         items = []
         for dynamo_key in keys:
@@ -571,6 +590,7 @@ async def handle_batch_get_item(body: dict) -> tuple[str, dict]:
                 doc = None
             # Build item
             if doc:
+                doc = _profile_view(table_name, doc)
                 if table_name == "G2_Accounts" and isinstance(doc, dict):
                     doc = public_view(_role_locked_view(doc))
                 item = wrap_item(doc, attrs_to_get if attrs_to_get else None)
@@ -635,6 +655,10 @@ async def _record_and_force_presence_version(table_name: str, doc: dict) -> None
                                       {"$set": {"lastClientVersion": real}})
         except Exception as e:
             print(f"[ver] lastClientVersion persist failed for {acct}: {e}")
+    from config import AUTO_CLIENT_VERSION, learn_client_version
+    if AUTO_CLIENT_VERSION:
+        learn_client_version(real)
+        return
     doc["applicationVersion"] = REQUIRED_CLIENT_VERSION
 
 
@@ -694,7 +718,7 @@ async def handle_update_item(body: dict) -> tuple[str, dict]:
         _strip_protected_account_fields(table_name, set_fields, query.get("accountID", ""))
         if table_name == "G2_Accounts" and "activeCosmetics" in set_fields:
             from services.hair_colors import clamp_active_cosmetics
-            set_fields["activeCosmetics"] = clamp_active_cosmetics(set_fields["activeCosmetics"])
+            set_fields["activeCosmetics"] = clamp_active_cosmetics(set_fields["activeCosmetics"], query.get("accountID", ""))
         add_owned = _take_owned_patterns(table_name, set_fields)
         if add_owned and query:
             await collection.update_one(query, {"$addToSet": {"ownedPatterns": {"$each": add_owned}}})
@@ -730,7 +754,7 @@ async def handle_put_item(body: dict) -> tuple[str, dict]:
         _strip_protected_account_fields(table_name, doc, doc.get("accountID", ""))
         if table_name == "G2_Accounts" and "activeCosmetics" in doc:
             from services.hair_colors import clamp_active_cosmetics
-            doc["activeCosmetics"] = clamp_active_cosmetics(doc["activeCosmetics"])
+            doc["activeCosmetics"] = clamp_active_cosmetics(doc["activeCosmetics"], doc.get("accountID", ""))
         add_owned = _take_owned_patterns(table_name, doc)
         if add_owned and doc.get("accountID"):
             await collection.update_one({"accountID": doc["accountID"]},

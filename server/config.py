@@ -31,33 +31,43 @@ def _set(name: str) -> set:
 # ─── Database ────────────────────────────────────────────────────────────────
 # A local MongoDB (mongodb://127.0.0.1:27017) or a free MongoDB Atlas cluster.
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://127.0.0.1:27017")
-DB_NAME = os.getenv("DB_NAME", "Yeeps131")
-
-# Prefix for webhook posts (handy if you run more than one server).
-INSTANCE_LABEL = os.getenv("INSTANCE_LABEL", "").strip()
-
-
-def labeled(text: str) -> str:
-    return f"[{INSTANCE_LABEL}] {text}" if INSTANCE_LABEL else text
-
+CLIENT_PROFILE = os.getenv("CLIENT_PROFILE", "buddy232")
+if CLIENT_PROFILE not in {"buddy232", "legacy"}:
+    raise ValueError("CLIENT_PROFILE must be buddy232 or legacy")
+IS_BUDDY = CLIENT_PROFILE == "buddy232"
+DB_NAME = os.getenv("DB_NAME", "Yeeps232Buddy" if IS_BUDDY else "Yeeps131")
 
 SERVER_PORT = int(os.getenv("PORT", "8000"))
 # Load the 1.31 world (seed/world/*.json) into an empty database at startup.
 SEED_DB = os.getenv("SEED_WORLD", "1") == "1"
 
-# Not used by the kit (the owner's relay to real Yeeps); kept so old imports work.
-YEEPS_PROXY_URL = os.getenv("YEEPS_PROXY_URL", "")
 
-# Public address of THIS server, exactly what the APK's "server" setting is
-# (the game fetches feed/disk/screen/video URLs from it).
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", f"http://127.0.0.1:{SERVER_PORT}").rstrip("/")
-
-# Version the 1.31.0-blaze client reports; other versions are told to update.
-REQUIRED_CLIENT_VERSION = os.getenv("REQUIRED_CLIENT_VERSION", "1.31.0-blaze")
+# Version string every account and presence record is served with; players
+# compare it when joining each other. "auto" uses the version the headsets
+# report (set by the wizard for APKs other than the two inspected builds).
+REQUIRED_CLIENT_VERSION = (os.getenv("REQUIRED_CLIENT_VERSION") or "").strip() or (
+    "2.32.0-buddy" if IS_BUDDY else "1.31.0-blaze")
+AUTO_CLIENT_VERSION = REQUIRED_CLIENT_VERSION.lower() == "auto"
 try:
-    IS_V2 = int(REQUIRED_CLIENT_VERSION.split(".")[0]) >= 2
+    IS_V2 = IS_BUDDY if AUTO_CLIENT_VERSION else int(REQUIRED_CLIENT_VERSION.split(".")[0]) >= 2
 except ValueError:
     IS_V2 = False
+_learned_version = ""
+
+
+def learn_client_version(reported: str) -> None:
+    """auto mode: remember the newest version a headset reported."""
+    global _learned_version
+    if AUTO_CLIENT_VERSION and reported and reported != "auto":
+        _learned_version = reported
+
+
+def client_version(known: str = "") -> str:
+    """The version to serve: fixed, or (auto) what this account's headset
+    last reported, else what any headset last reported."""
+    if not AUTO_CLIENT_VERSION:
+        return REQUIRED_CLIENT_VERSION
+    return known or _learned_version or ""
 
 # Testing switch: every room's play/creative mode can be switched and anyone can
 # edit official maps in-game.
@@ -75,7 +85,7 @@ RETIRED_ATTEST_HASHES = {h.upper() for h in _set("RETIRED_ATTEST_HASHES")}
 # APK build gate (services/build_gate.py). The APK sends /c/<buildId>.<hash>.<hash>/
 # in its login path. OFF by default: hosts may rebuild the APK, which changes
 # the hashes. Turn it on (ENFORCE_CLIENT_BUILD=1) to allow only listed builds.
-ALLOWED_CLIENT_BUILDS = _set("ALLOWED_CLIENT_BUILDS") or {"kit1"}
+ALLOWED_CLIENT_BUILDS = _set("ALLOWED_CLIENT_BUILDS") or ({"buddy1"} if IS_BUDDY else {"kit1"})
 ALLOWED_CLIENT_TAGS = _set("ALLOWED_CLIENT_TAGS")
 ENFORCE_CLIENT_BUILD = os.getenv("ENFORCE_CLIENT_BUILD", "0") != "0"
 
@@ -108,21 +118,8 @@ def valid_client_tokens() -> set:
     return {client_token(w - 1), client_token(w), client_token(w + 1)}
 
 
-# ─── Discord (all optional; blank = off) ─────────────────────────────────────
-# Webhooks the server posts to: ADMIN = editor activity, INGAME = in-game map
-# edits, EDITOR_PW = not used by the kit's password sign-in.
-ADMIN_DISCORD_WEBHOOK = os.getenv("ADMIN_DISCORD_WEBHOOK", "")
-INGAME_DISCORD_WEBHOOK = os.getenv("INGAME_DISCORD_WEBHOOK", "")
-EDITOR_PW_ROTATE_SECONDS = int(os.getenv("EDITOR_PW_ROTATE_SECONDS", str(3 * 3600)))
-EDITOR_PW_WEBHOOK = os.getenv("EDITOR_PW_WEBHOOK", "")
+# The news board's Discord button.
 DISCORD_INVITE_URL = os.getenv("DISCORD_INVITE_URL", "https://discord.gg/VhFmdAyXGk")
-
-# ─── Editor (the web admin site at /editor) ──────────────────────────────────
-# Sign-in password for the host. Blank = the editor can't be signed into.
-EDITOR_PASSWORD = os.getenv("EDITOR_PASSWORD", "")
-
-# Local Photon bot (not part of the kit). Empty = bots disabled.
-BOT_KEY = os.getenv("BOT_KEY", "")
 
 # Blocks owned by accounts that aren't in the database (official players in the
 # copied world maps) are given to this account on map saves. Blank = leave them.

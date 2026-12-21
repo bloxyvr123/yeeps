@@ -6,7 +6,8 @@ Uses motor (async pymongo) for FastAPI compatibility.
 import motor.motor_asyncio
 from config import MONGO_URI, DB_NAME
 
-client = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URI)
+# Fail a request after 10 s instead of 30 when the database is down.
+client = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URI, serverSelectionTimeoutMS=10000)
 db = client[DB_NAME]
 
 # ─── Collection accessors ────────────────────────────────────────────

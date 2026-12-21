@@ -6,7 +6,7 @@ your settings into it (lib/arm64-v8a/libblazeconfig.so, a small text file the
 game's mod library reads at startup), then re-aligns and signs it with your own
 key. Hand the output APK to your players; they install it like any APK.
 
-    python tools/configure_apk.py --apk Yeeps-1.31.0-blaze-kit1.apk \
+    python tools/configure_apk.py --apk Yeeps-1.31.0-blaze-kit2.apk \
         --server https://your-name.trycloudflare.com \
         --photon-app-id 11111111-2222-3333-4444-555555555555 \
         --photon-voice-app-id 66666666-7777-8888-9999-000000000000
@@ -54,8 +54,7 @@ def settings_text(a) -> str:
             f"server={a.server}\n"
             f"photon_app_id={a.photon_app_id}\n"
             f"photon_voice_app_id={a.photon_voice_app_id}\n"
-            f"photon_region={a.photon_region}\n"
-            f"discord={a.discord}\n")
+            f"photon_region={a.photon_region}\n")
 
 
 def ensure_key(path: str, password: str) -> None:
@@ -76,7 +75,6 @@ def main() -> None:
     ap.add_argument("--photon-app-id", required=True, help="your Photon PUN app id")
     ap.add_argument("--photon-voice-app-id", required=True, help="your Photon Voice app id")
     ap.add_argument("--photon-region", default="", help="optional fixed Photon region (us, usw, eu, ...)")
-    ap.add_argument("--discord", default="https://discord.gg/VhFmdAyXGk", help="link for the news-board Discord button")
     ap.add_argument("--out", default="", help="output APK (default: Yeeps-1.31.0-blaze-<host>.apk)")
     ap.add_argument("--keystore", default=os.path.join(KEY_DIR, "yeeps-selfhost.keystore"))
     ap.add_argument("--data", default="", help="also put back edited game data from this folder "

@@ -14,35 +14,9 @@ from pathlib import Path
 
 from services.db import accounts
 from services.property_defaults import default_for_property
-from services.build_gate import outdated_message
 from services.kick import DEFAULT_KICK_REASON
 
 LOGIN_LOG_FILE = Path("logs/login_traffic.log")
-
-# Keep references to fire-and-forget alert tasks so they aren't GC'd mid-flight.
-_bg_tasks: set = set()
-
-
-async def _alert_new_ip(account_id: str, name, oculus, new_ip: str, prior_ips: list) -> None:
-    """Post an ADMIN-webhook alert when an account logs in from an IP we've never
-    seen for it. ALERT ONLY — no auto-ban (a changed IP is usually a legit player
-    on a new network, and IP bans hit everyone sharing that IP). The admin can
-    ban the IP from the editor if it's actually account theft."""
-    try:
-        import re as _re
-        import httpx
-        from config import ADMIN_DISCORD_WEBHOOK, labeled
-        who = _re.sub(r"<[^>]+>", "", str(name or "")).strip() or str(oculus or account_id)
-        who = _re.sub(r"([*_`~|\\])", r"\\\1", who)  # neutralize Discord markdown
-        seen = ", ".join(f"`{p}`" for p in dict.fromkeys(prior_ips) if p) or "(none)"
-        msg = (f"New IP for **{who}** (`{account_id}`): `{new_ip}`\n"
-               f"not in recent IPs: {seen}\n"
-               f"Review — if this isn't them, ban the IP from the editor. "
-               f"(A changed IP is usually just a new network; this is only a heads-up.)")
-        async with httpx.AsyncClient(timeout=10) as c:
-            await c.post(ADMIN_DISCORD_WEBHOOK, json={"content": labeled(msg)[:1900]})
-    except Exception as _e:
-        print(f"[login] new-IP alert failed for {account_id}: {_e}")
 
 # Every cosmetic item key found in the client's string table (hats, masks,
 # heads, and toy/tool skins). Granted to every account so everything is
@@ -2200,8 +2174,7 @@ DEFAULT_ACCOUNT = {
 # headset), so we match on the oculusID / displayName instead: any name that
 # normalizes (lowercase, non-alphanumerics stripped) to one of these is forced
 # into the adminBlocked state below -> served permabanned + isolated, so the
-# client refuses to join any room. Add new raider names here.
-# ("giggleshitter" removed 2026-10-10 at the owner's request - they made up.)
+# client refuses to join any room. Add names here.
 BANNED_NAME_KEYS: set = set()
 
 # The current, telemetry-free player build (single source of truth in config).
@@ -2267,7 +2240,9 @@ async def handle_login(body: dict) -> dict:
     # (globals key "default_account_override"), so the editor site can change
     # what every new player starts with (owned items, roles, currency, ...)
     # without a redeploy.
-    effective_default = dict(DEFAULT_ACCOUNT)
+    from copy import deepcopy
+    from services.client_profile import account_defaults, account_view
+    effective_default = {**deepcopy(DEFAULT_ACCOUNT), **account_defaults()}
     try:
         from services.db import globals_col
         _ov = await globals_col.find_one({"key": "default_account_override"},
@@ -2276,6 +2251,7 @@ async def handle_login(body: dict) -> dict:
             effective_default.update(_ov["value"])
     except Exception as _e:
         print(f"[login] default override load failed: {_e}")
+    effective_default = account_view(effective_default)
 
     # Look up or create account
     account = await accounts.find_one({"accountID": account_id}, {"_id": 0})
@@ -2298,6 +2274,7 @@ async def handle_login(body: dict) -> dict:
         for key, default_val in effective_default.items():
             if key not in account:
                 account[key] = default_val
+    account = account_view(account)
 
     # Names must show something in game (no blank / invisible-character / hidden
     # rich-text names, owner's rule 2026-10-10): swap one for the Meta name.
@@ -2345,12 +2322,6 @@ async def handle_login(body: dict) -> dict:
                 "banCategory": "blocked", "banExpireTimestamp": ""}})
             print(f"[device] {account_id} logged in from a BANNED headset -> account banned too "
                   f"ip={body.get('_clientIP', '')}")
-            try:
-                from routers.editor_router import _discord_notify
-                await _discord_notify(f"A banned headset logged into **{account.get('displayName') or account_id}** "
-                                      f"(`{account_id}`) - that account is now banned too.")
-            except Exception:
-                pass
     except Exception as _e:
         print(f"[device] banned-headset check failed for {account_id}: {_e}")
     if _refuse_banned_dk:
@@ -2402,7 +2373,7 @@ async def handle_login(body: dict) -> dict:
     if not isinstance(account.get("anonymous_displayName"), str):
         account["anonymous_displayName"] = account.get("displayName") or ""
 
-    # Banned-name block: a raider (e.g. "giggle__shitter") can't just make a new
+    # Banned-name block: a banned player can't just make a new
     # account under that name -- any matching oculusID/displayName is forced into
     # adminBlocked (served permabanned + isolated below, can't join any room).
     if _is_banned_name(oculus_id, account.get("displayName")):
@@ -2440,7 +2411,6 @@ async def handle_login(body: dict) -> dict:
     # second try from the same IP would count as "a network this account plays
     # from" and could claim the account.
     if _ip and _ip != "?" and _device_ok:
-        _prior_ips = list(account.get("recentIPs") or [])
         try:
             await accounts.update_one(
                 {"accountID": account_id},
@@ -2448,19 +2418,6 @@ async def handle_login(body: dict) -> dict:
                  "$push": {"recentIPs": {"$each": [_ip], "$slice": -5}}})
         except Exception as _e:
             print(f"[login] IP stamp failed for {account_id}: {_e}")
-        # ALERT (not ban) when this account logs in from an IP we've never seen
-        # for it. Skip first-ever login (no prior history). Pushing _ip above
-        # means we only alert once per new IP (it's "known" on the next join).
-        if _prior_ips and _ip not in _prior_ips:
-            try:
-                import asyncio
-                _t = asyncio.create_task(_alert_new_ip(
-                    account_id, account.get("displayName"), account.get("oculusID"),
-                    _ip, _prior_ips))
-                _bg_tasks.add(_t)
-                _t.add_done_callback(_bg_tasks.discard)
-            except Exception as _e:
-                print(f"[login] new-IP alert schedule failed for {account_id}: {_e}")
 
     # Build response from the full account payload to match legacy behavior.
     # Older clients often tolerate/expect additional fields beyond
@@ -2499,65 +2456,20 @@ async def handle_login(body: dict) -> dict:
     # theory was disproven by live key capture), so the encrypted blobs do not
     # need to "match" a particular login's session IDs.
 
-    # ── Version gate: require the current "blaze" build ─────────────────
-    # The current player build reports applicationVersion/trueVersion
-    # "1.19.0-blaze" (manifest versionName). OLDER builds (which still ship
-    # player telemetry to GameAnalytics) report "1.19.0". We block anything
-    # that is not the current build so stale, telemetry-leaking clients can't
-    # play until they reinstall. Override the required string with env
-    # REQUIRED_CLIENT_VERSION if the build tag changes later.
-    # The login body usually has NO version (the game doesn't send one here). We
-    # ONLY block when the login body itself proves an outdated version — we do
-    # NOT block on the learned `lastClientVersion`, because right after a player
-    # updates, that stored value is still the OLD build and would wrongly lock
-    # them out (and they'd never get un-stuck). lastClientVersion is recorded for
-    # visibility only (see dynamo_ops). Reliable per-client blocking needs the
-    # client to send its version at login — the updated APK can be made to inject
-    # it, after which this gate becomes airtight.
-    _client_ver = str(body.get("trueVersion") or body.get("applicationVersion") or "").strip()
-    _last_ver = str(account.get("lastClientVersion") or "").strip()
-    _outdated_client = bool(_client_ver) and (_client_ver != REQUIRED_CLIENT_VERSION)
-
-    # Build identity/integrity gate (services/build_gate.py): the 1.31+ APK sends
-    # its build tag in the login path. Record it on the account (so staff can see
-    # who runs which APK, and Photon auth / refresh can enforce it this session),
-    # and block a missing/old build here with the visible "update" message.
-    # "modified" builds are NOT blocked here: Photon auth denies them covertly.
-    try:
-        from services.build_gate import classify as _bclassify, enforced as _benforced
-        _btag = str(body.get("_clientBuildTag") or "")
-        _bstatus = _bclassify(_btag)
-        # Only the account's own headset updates its recorded build: a refused
-        # login from somewhere else (2026-10-10, a script posing as the owner)
-        # used to overwrite it and mark the real player's build outdated.
-        if _device_ok:
-            await accounts.update_one({"accountID": account_id}, {"$set": {
-                "clientBuildTag": _btag, "clientBuildStatus": _bstatus,
-                "clientBuildSeenAt": datetime.now(timezone.utc).strftime("%Y %m/%d %H:%M:%S")}})
-        account["clientBuildStatus"] = _bstatus
-        if _bstatus != "ok":
-            print(f"[build] {account_id} tag='{_btag or '-'}' -> {_bstatus}")
-        if _benforced() and _bstatus == "outdated":
-            _outdated_client = True
-        # Testing toggle: "require newest build" (editor Online tab). While set,
-        # every client not on that build is outdated -> kicked + kept out, so
-        # staff can clear the server mid-test. The newest-build tester stays in.
-        from services.build_gate import require_build as _req_build, require_blocks as _req_blocks
-        _reqb = await _req_build()
-        if _benforced() and _req_blocks(_btag, _reqb):
-            _outdated_client = True
-    except Exception as _e:
-        print(f"[build] gate failed for {account_id}: {_e}")
-    if _client_ver or _last_ver:
-        print(f"[login] version {account_id}: body='{_client_ver or '-'}' "
-              f"lastSeen='{_last_ver or '-'}' (need '{REQUIRED_CLIENT_VERSION}') "
-              f"blocked={_outdated_client}")
+    # No version/build gate: a self-host server has only the one APK the host
+    # built, so there is nothing to "update" to. Every account is still served
+    # the same applicationVersion below, which is what the multiplayer map-sync
+    # check compares between players.
 
     # Force every account to the required build string so all (allowed) players
     # match for the pw / multiplayer map-sync gate, which compares the master
     # player's stored version against the joiner's reported version. A mismatch
     # makes clients fail with OUTDATED_CLIENT and stall loading the shared room.
-    data["applicationVersion"] = REQUIRED_CLIENT_VERSION
+    from config import client_version as _client_version
+    _served_version = _client_version(str(account.get("lastClientVersion") or body.get("trueVersion")
+                                          or body.get("applicationVersion") or "")) or \
+        str(data.get("applicationVersion") or "")
+    data["applicationVersion"] = _served_version
     # dataVersion mirrors what the client sent (2 for 2.x); keep in sync.
     if "dataVersion" in body:
         data["dataVersion"] = body.get("dataVersion")
@@ -2606,25 +2518,6 @@ async def handle_login(body: dict) -> dict:
         data["banCategory"] = "closed"
         data["banReason"] = _closed
         data["banExpireTimestamp"] = _cls_exp.strftime("%Y %m/%d %H:%M:%S")
-        data["remainingBanHours"] = 1
-        data["hasPendingWarning"] = 0
-    elif _outdated_client:
-        # Outdated build → isolate it exactly like an admin block (client
-        # refuses to join any room), with a message telling them to update.
-        # This is NOT persisted as adminBlocked, so the moment they reinstall
-        # the current build they're back to normal with no leftover ban.
-        # Served as a short TIMED suspension (isPermabanned + a real expiry +
-        # matching remainingBanHours), NOT the no-expiry permaban screen: the
-        # player isn't banned, they just need to update. The window is
-        # re-issued on every login, so it never lapses into a playable state.
-        _upd_exp = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() + 3600,
-                                          tz=timezone.utc)
-        data["isPermabanned"] = 1
-        data["isIsolated"] = 1
-        data["isMutebanned"] = 1
-        data["banCategory"] = "outdated"
-        data["banReason"] = outdated_message()
-        data["banExpireTimestamp"] = _upd_exp.strftime("%Y %m/%d %H:%M:%S")
         data["remainingBanHours"] = 1
         data["hasPendingWarning"] = 0
     elif _unlinked or _not_member:
@@ -2784,10 +2677,11 @@ async def handle_login(body: dict) -> dict:
         data["secretKey"] = "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY12"
         data["sessionToken"] = "FQoGZXIvYXdzEProxyPlaceholderSessionToken0000000000000000"
 
-    # 2.x client: it decrypts e_accessKey/e_secretKey with its baked AES key, so
-    # re-encrypt the served creds with that key (2.x deployment AND 2.x client).
+    # Historical 2.x profile uses its fixed AES key. Buddy has its own verified
+    # per-login derivation below and must not reuse this historical encoding.
     from config import IS_V2 as _IS_V2
-    if _IS_V2:
+    from config import IS_BUDDY
+    if _IS_V2 and not IS_BUDDY:
         _cv = str(body.get("trueVersion") or body.get("applicationVersion") or "")
         try:
             _is_2x = int(_cv.split(".")[0]) >= 2
@@ -2813,9 +2707,9 @@ async def handle_login(body: dict) -> dict:
     # Persist the required build version so other players (and the editor) read
     # a consistent version for this account. Must match REQUIRED_CLIENT_VERSION
     # or updated clients fail the map-sync gate against each other.
-    if data.get("applicationVersion") != REQUIRED_CLIENT_VERSION:
-        data["applicationVersion"] = REQUIRED_CLIENT_VERSION
-    _sess_added["applicationVersion"] = REQUIRED_CLIENT_VERSION
+    data["applicationVersion"] = _served_version
+    if _served_version:
+        _sess_added["applicationVersion"] = _served_version
     if not data.get("gameSessionID"):
         data["gameSessionID"] = _random_session_id()
         _sess_added["gameSessionID"] = data["gameSessionID"]
@@ -2825,6 +2719,27 @@ async def handle_login(body: dict) -> dict:
     if not data.get("challengeNonce"):
         data["challengeNonce"] = _random_nonce()
         _sess_added["challengeNonce"] = data["challengeNonce"]
+    if IS_BUDDY:
+        # live79 reads these strings even when it omits propertiesToGet.
+        # Preserve the caller's identity, while returning only the established
+        # harmless placeholder for the private mobile linking code.
+        from services.account_privacy import safe_value
+        data["accountID"] = account_id
+        data["mobileCode"] = safe_value("mobileCode", "")
+        # live79 exposes the plural field alongside its credential fields.
+        # Keep the singular compatibility alias for older callers.
+        if not isinstance(data.get("challengeNonces"), list) or not data["challengeNonces"]:
+            data["challengeNonces"] = [data["challengeNonce"]]
+            _sess_added["challengeNonces"] = data["challengeNonces"]
+        data.pop("e_accessKey", None)
+        data.pop("e_secretKey", None)
+        # The supplied client requires encrypted credentials after parsing.
+        # Re-encode per request; never reuse an earlier login's key material.
+        nonce = body.get("oculusNonce", "")
+        if isinstance(nonce, str):
+            from services.buddy_credentials import encrypt_credential
+            data["e_accessKey"] = encrypt_credential(data["accessKey"], account_id, nonce)
+            data["e_secretKey"] = encrypt_credential(data["secretKey"], account_id, nonce)
     if _sess_added:
         await accounts.update_one({"accountID": account_id}, {"$set": _sess_added})
 
@@ -2839,7 +2754,7 @@ async def handle_login(body: dict) -> dict:
     for _k in ("accessKey", "secretKey", "sessionToken",
                "e_accessKey", "e_secretKey",
                "mobileID", "mobilePassword", "mobileCode",
-               "gameSessionID", "publicSessionID", "challengeNonce",
+               "gameSessionID", "publicSessionID", "challengeNonce", "challengeNonces",
                "hash", "banHash", "hashProperties"):
         if _k in data:
             result[_k] = data[_k]

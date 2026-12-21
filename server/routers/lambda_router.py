@@ -14,7 +14,7 @@ from fastapi.responses import Response
 
 from handlers.login import handle_login
 from handlers.moderation import handle_moderator_ban_account, handle_moderator_warn_account
-from handlers.rooms import handle_room_data, handle_room_map_data
+from handlers.rooms import handle_room_data, handle_room_map_data, handle_room_map_extra_properties
 from handlers.community import (
     handle_cw_get_can_enter,
     handle_cw_track_visit,
@@ -137,6 +137,10 @@ HANDLER_TABLE = [
     ("trydeleteprivateroom",    handle_purchase),
     ("trydeletecommunityworldroom", handle_purchase),
 ]
+
+from config import IS_BUDDY
+if IS_BUDDY:
+    HANDLER_TABLE.append(("fetchroommapextraproperties", handle_room_map_extra_properties))
 
 
 async def _generic_fallback(body: dict) -> dict:
