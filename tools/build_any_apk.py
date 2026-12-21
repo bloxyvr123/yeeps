@@ -91,7 +91,8 @@ def build_generic(info: dict, output: Path, server: str, realtime: str, voice: s
             print("Repointing the game's AWS addresses to your server...", flush=True)
             id_map = {v: (realtime if k == "realtime" else voice)
                       for k, v in old_ids.items() if k in ("realtime", "voice") and v}
-            changes[ag.METADATA], changed = ag.patch_metadata(zin.read(ag.METADATA), server, id_map)
+            found = ag.locate_metadata(zin)
+            changes[found["entry"]], changed = ag.patch_located(found, server, id_map)
             if not any("amazonaws" in c for c in changed):
                 raise ValueError("No AWS address was found in the game code, so this APK cannot be "
                                  "pointed at your server without a mod library.")
@@ -191,7 +192,7 @@ def main() -> None:
     if a.inspect:
         if info["kind"] == "stock" and not info["problems"]:
             with zipfile.ZipFile(a.apk) as z:
-                found = ag.scan_metadata(z.read(ag.METADATA))
+                found = ag.scan_metadata(ag.locate_metadata(z)["data"])
             print(f"  il2cpp metadata v{found['version']}: {len(found['aws'])} AWS addresses")
             for s in found["aws"][:20]:
                 print("    " + s)

@@ -141,3 +141,35 @@ class BlazeNativeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LocateTests(unittest.TestCase):
+    def _apk(self, tmp, files):
+        path = Path(tmp, 'g.apk')
+        with zipfile.ZipFile(path, 'w') as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+        return zipfile.ZipFile(path)
+
+    def test_plain_xor_moved_and_hidden(self):
+        plain = metadata([b'https://lambda.us-west-1.amazonaws.com', b'keep'])
+        with tempfile.TemporaryDirectory() as tmp:
+            with self._apk(tmp, {ag.METADATA: plain}) as z:
+                self.assertEqual(ag.locate_metadata(z)['key'], b'')
+            for key in (b'\x5a', b'\x13\x37', b'k3y!', b'8bytekey'):
+                scrambled = ag._xor(plain, key)
+                with self._apk(tmp, {ag.METADATA: scrambled}) as z:
+                    found = ag.locate_metadata(z)
+                    self.assertEqual(found['data'], plain)
+                    out, changed = ag.patch_located(found, SERVER)
+                # Written back scrambled with the same key, and it unscrambles to the patched table.
+                md = ag.Metadata(ag._xor(out, found['key']))
+                self.assertEqual(md.literal(0), (SERVER + ag.PREFIX).encode())
+                self.assertEqual(md.literal(1), b'keep')
+            big = plain + b'\0' * (1 << 20)
+            with self._apk(tmp, {ag.METADATA: os.urandom(4096), 'assets/bin/Data/Managed/x.bin': big}) as z:
+                self.assertEqual(ag.locate_metadata(z)['entry'], 'assets/bin/Data/Managed/x.bin')
+            with self._apk(tmp, {ag.METADATA: os.urandom(4096)}) as z:
+                with self.assertRaises(ag.MetadataError) as err:
+                    ag.locate_metadata(z)
+                self.assertIn('entropy', err.exception.report)

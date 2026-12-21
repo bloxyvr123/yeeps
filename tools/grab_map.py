@@ -59,7 +59,12 @@ class GrabError(Exception):
 
 # ── Settings read from the game ──────────────────────────────────────────────
 
-def game_settings(apk: str | None) -> dict:
+def game_settings(apk: str | None, pool: str = "", api: str = "") -> dict:
+    if pool:
+        m = POOL_RE.match(pool)
+        if not m:
+            raise GrabError("--pool looks like us-west-1:1234abcd-....")
+        return {"pool": pool, "region": m.group(1), "api": api or DEFAULT_API}
     state = {}
     try:
         state = json.loads(STATE.read_text(encoding="utf-8"))
@@ -72,9 +77,11 @@ def game_settings(apk: str | None) -> dict:
         raise GrabError("Give --apk (any original Yeeps APK) once, so the sign-in settings can be read from it")
     import apk_generic as ag
     with zipfile.ZipFile(apk) as z:
-        if ag.METADATA not in z.namelist():
-            raise GrabError("This APK has no global-metadata.dat")
-        md = ag.Metadata(z.read(ag.METADATA))
+        try:
+            md = ag.Metadata(ag.locate_metadata(z)["data"])
+        except ValueError as e:
+            raise GrabError(f"{e}\n{getattr(e, 'report', '')}\nGive the settings by hand instead: "
+                            "--pool <region:identity-pool-id> (from someone who has them)")
     pools, apis = [], []
     for _, raw in md.literals():
         try:
@@ -315,6 +322,8 @@ async def main() -> int:
     ap.add_argument("--code", required=True, help="the 4-digit code from your headset's Yeeps")
     ap.add_argument("--game-password", default=os.getenv("YEEPS_PASSWORD", ""),
                     help="only if the official sign-in asks for the game's client password")
+    ap.add_argument("--pool", default="", help="the game's Cognito identity pool, if the APK can't be read")
+    ap.add_argument("--api", default="", help="the game's API Gateway address (default: the known one)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", help="also write the blocks as YeepsMapLoader JSON")
     sub = ap.add_subparsers(dest="what", required=True)
@@ -329,7 +338,7 @@ async def main() -> int:
     s.add_argument("--admin", default="", help="your account ID on your server, to be its admin")
     a = ap.parse_args()
     try:
-        official = Official(game_settings(a.apk), a.user, a.code, a.game_password)
+        official = Official(game_settings(a.apk, a.pool, a.api), a.user, a.code, a.game_password)
         if a.what == "rooms":
             for n in official.world_rooms(a.world):
                 print(f"  {n.get('roomKey') or '(doorway)':40} grid {n.get('gridPosition')} theme {n.get('themeKey')}")

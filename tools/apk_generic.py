@@ -136,19 +136,18 @@ def inspect_apk(path) -> dict:
                     info["problems"].append(f"The mod library could not be read: {e}")
         else:
             info["kind"] = "stock"
-            if info["has_metadata"]:
-                try:
-                    with z.open(METADATA) as f:
-                        head = f.read(8)
-                    sanity, version = struct.unpack("<II", head)
-                    info["metadata_version"] = version if sanity == METADATA_SANITY else None
-                    if sanity != METADATA_SANITY:
-                        info["problems"].append("The game code's text table is encrypted or obfuscated; "
-                                                "its server addresses cannot be changed.")
-                except Exception:
-                    info["problems"].append("The game code's text table could not be read")
-            else:
-                info["problems"].append("No global-metadata.dat: the game code cannot be repointed")
+            try:
+                found = locate_metadata(z)
+                info["metadata"] = {k: v for k, v in found.items() if k != "data"}
+                info["metadata_version"] = found["version"]
+                if found["entry"] != METADATA:
+                    info["notes"].append(f"The game's text table was moved to {found['entry']}")
+                if found.get("key"):
+                    info["notes"].append(f"The game's text table is scrambled with a {len(found['key'])}-byte "
+                                         "key; TrassEngine unscrambles and re-scrambles it")
+            except ValueError as e:
+                info["problems"].append(str(e))
+                info["metadata_report"] = getattr(e, "report", "")
     return info
 
 
@@ -176,6 +175,9 @@ def describe(info: dict) -> str:
         lines.append(f"  Note: {n}")
     for p in info.get("problems", []):
         lines.append(f"  Problem: {p}")
+    if info.get("metadata_report"):
+        lines.append("  Details (paste these to Claude if you want help):")
+        lines += ["    " + l for l in info["metadata_report"].splitlines()]
     return "\n".join(lines)
 
 
@@ -284,6 +286,134 @@ class Metadata:
         self.data += value
         self.entries[i] = (len(value), index)
         struct.pack_into("<Ii", self.data, self.table + 8 * i, len(value), index)
+
+
+# ── Finding the text table when a game hides it ─────────────────────────────
+
+SANITY_BYTES = struct.pack("<I", METADATA_SANITY)
+
+
+class MetadataError(ValueError):
+    def __init__(self, message: str, report: str = ""):
+        super().__init__(message)
+        self.report = report
+
+
+def _xor(data: bytes, key: bytes) -> bytes:
+    """Repeating-key XOR, aligned on file offset 0."""
+    if not key:
+        return bytes(data)
+    reps = key * (len(data) // len(key) + 1)
+    return (int.from_bytes(data, "little") ^ int.from_bytes(reps[:len(data)], "little")).to_bytes(len(data), "little")
+
+
+def _xor_keys(head: bytes):
+    """Keys of 1, 2, 4 or 8 bytes that turn the first 8 bytes into the il2cpp
+    marker plus a version number from 24 to 39."""
+    seen = set()
+    for size in (1, 2, 4, 8):                     # shortest key first: longer keys fit anything
+        for version in range(24, 40):
+            plain = SANITY_BYTES + struct.pack("<I", version)
+            key = bytes(a ^ b for a, b in zip(head[:8], plain))[:size]
+            if key not in seen and _xor(plain, key) == head[:8] and any(key):
+                seen.add(key)
+                yield key
+
+
+def _sections_line_up(data: bytes) -> bool:
+    """il2cpp lays the header's (offset, size) sections end to end (with a few
+    bytes of alignment at most). A wrong key byte breaks that."""
+    first = struct.unpack_from("<i", data, 8)[0]
+    if not 16 <= first <= 1024 or first % 4:
+        return False
+    pairs = sorted((o, n) for o, n in (struct.unpack_from("<ii", data, at)
+                                       for at in range(8, first - 7, 8)) if o > 0)
+    if len(pairs) < 2:
+        return False
+    bad = sum(1 for (o, n), (o2, _) in zip(pairs, pairs[1:]) if not 0 <= o2 - (o + n) < 16)
+    return bad * 10 <= len(pairs)
+
+
+def _looks_like_text(md: "Metadata") -> bool:
+    """Most string literals of a correctly unscrambled table are valid UTF-8."""
+    sample = [md.literal(i) for i in range(0, len(md.entries), max(1, len(md.entries) // 200))][:200]
+    if not sample:
+        return False
+    good = 0
+    for raw in sample:
+        try:
+            raw.decode("utf-8")
+            good += 1
+        except UnicodeDecodeError:
+            pass
+    return good >= 0.9 * len(sample)
+
+
+def _entropy(data: bytes) -> float:
+    import math
+    if not data:
+        return 0.0
+    counts = [0] * 256
+    for b in data:
+        counts[b] += 1
+    return -sum(c / len(data) * math.log2(c / len(data)) for c in counts if c)
+
+
+def locate_metadata(z) -> dict:
+    """{entry, version, key, data (plain)} for the game's text table.
+
+    Tries the usual file, the usual file under a repeating XOR key, then any
+    other file in the APK that starts with the il2cpp marker. Anything else
+    raises MetadataError with a short report to show the host (or Claude)."""
+    names = z.namelist()
+    report = []
+    if METADATA in names:
+        raw = z.read(METADATA)
+        if raw[:4] == SANITY_BYTES:
+            md = Metadata(raw)
+            return {"entry": METADATA, "version": md.version, "key": b"", "data": raw}
+        for key in _xor_keys(raw):
+            plain = _xor(raw, key)
+            try:
+                md = Metadata(plain)
+            except ValueError:
+                continue
+            if _sections_line_up(plain) and _looks_like_text(md):
+                return {"entry": METADATA, "version": md.version, "key": key, "data": plain}
+        report.append(f"global-metadata.dat: {len(raw)} bytes, starts {raw[:16].hex()}, "
+                      f"entropy {_entropy(raw[:65536]):.2f} bits/byte (8.0 = fully encrypted)")
+    else:
+        report.append("global-metadata.dat: not in the APK")
+    for name in names:
+        if name == METADATA or not name.startswith(("assets/", "lib/arm64-v8a/")):
+            continue
+        info = z.getinfo(name)
+        if info.file_size < 1 << 20:
+            continue
+        with z.open(name) as f:
+            head = f.read(8)
+        if head[:4] == SANITY_BYTES:
+            raw = z.read(name)
+            try:
+                md = Metadata(raw)
+                return {"entry": name, "version": md.version, "key": b"", "data": raw}
+            except ValueError as e:
+                report.append(f"{name}: has the il2cpp marker but {e}")
+        elif name.endswith(".so") and info.file_size < 400 << 20:
+            at = z.read(name).find(SANITY_BYTES)
+            if at >= 0:
+                report.append(f"{name}: the il2cpp marker appears inside it at offset {at:#x} "
+                              "(text table embedded in the library; it cannot grow there)")
+    raise MetadataError("The game's text table (global-metadata.dat) is encrypted or hidden in a way "
+                        "TrassEngine can't undo, so its server addresses can't be changed. "
+                        "Use a Blaze-modded APK instead (its mod redirects the game while it runs).",
+                        "\n".join(report))
+
+
+def patch_located(found: dict, server: str, id_map: dict | None = None) -> tuple[bytes, list]:
+    """patch_metadata on a located table, re-scrambled with its key if it had one."""
+    out, changed = patch_metadata(found["data"], server, id_map)
+    return (_xor(out, found["key"]) if found.get("key") else out), changed
 
 
 def scan_metadata(data: bytes) -> dict:
