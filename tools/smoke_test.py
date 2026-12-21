@@ -4,8 +4,9 @@
     python tools/smoke_test.py http://127.0.0.1:8000
 
 Logs in a throwaway test account (o_1000000000000001, "KitTester"), reads its
-account, the news board, the world map, Starter House and its (empty) map, checks that
-community worlds are refused, and that a Photon join would be allowed.
+account, the news board, the world map, Starter House and its (empty) map, the
+community-world list and code check (without creating a world), the phone-app
+sign-in check, and that a Photon join would be allowed.
 Every line says PASS or FAIL. The test account stays in the database (accounts
 collection); delete it there if you like.
 """
@@ -111,8 +112,13 @@ sd = j.get("Item", {}).get("saveData", {}).get("S", "")
 # The kit ships with no map builds, so a fresh server answers with an empty map.
 check("Starter House map answers", sd.startswith("U1BBTQ"), f"{len(sd)} chars (empty until you add a map)")
 
-s, d = lam("g2_cwGetCanEnter", {"accountID": ACC, "worldName": "FREEBLOCKS"})
-check("community worlds refused", d.get("canEnter") == 0, str(d)[:100])
+s, d = lam("g2_fetchPopularWorldList", {"accountID": ACC})
+check("community world list answers", isinstance(d.get("worlds"), list), f"{len(d.get('worlds') or [])} worlds")
+s, d = lam("g2_cwGetCanEnter", {"accountID": ACC, "worldName": "not a code!"})
+check("invalid world code refused", d.get("canEnter") == 0, str(d)[:100])
+
+s, raw = req("/xxxxxxxxxxxxxxxxxx/mobileLinkAccount", {"oculusID": "KitTester", "mobileCode": "0000"})
+check("phone-app sign-in checks the code", s in (400, 403, 429) and "err_type" in raw, raw[:100])
 
 s, raw = req(f"/?accountID={ACC}&platform=VR&gameSessionID=1&nonce=1&clientVersion={a.client_version}&dk={DK}")
 check("Photon join allowed", js(raw).get("ResultCode") == 1, raw[:120])

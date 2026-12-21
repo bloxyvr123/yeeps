@@ -1,34 +1,35 @@
 """
-Community world handlers:
+Community world handlers (worlds are stored locally: services/community_worlds.py):
   - g2_cwGetCanEnter
   - g2_cwTrackVisit
   - g2_cwTryPurchaseFuel
   - g2_cwEditPermissions
 """
 
-from services.db import room_maps
+from services import community_worlds
 
 
 async def handle_cw_get_can_enter(body: dict) -> dict:
-    # Community worlds are off in the self-host kit (the owner's server mirrored
-    # them live from real Yeeps). Every world name is refused.
-    return {"canEnter": 0, "reason": "Community worlds are off on this server."}
+    return await community_worlds.can_enter(body)
 
 
 async def handle_cw_track_visit(body: dict) -> dict:
-    # Community worlds are off in the kit; nothing to record.
+    await community_worlds.track_visit(body)
     return {"success": 1}
 
 
 async def handle_cw_try_purchase_fuel(body: dict) -> dict:
+    # Worlds never run out of fuel on this server.
     return {
         "success": 1,
         "newCurrency": 0,
-        "fuelExpireTimestamp": "2099 01/01 00:00:00",
+        "fuelExpireTimestamp": community_worlds.FOREVER,
         "cost": 0,
     }
 
 
 async def handle_cw_edit_permissions(body: dict) -> dict:
-    # Permissions are not stored: community worlds are read live from Yeeps (owner 2026-10-11).
+    ok = await community_worlds.edit_permissions(body)
+    if not ok:
+        print(f"[cw] permission change refused for {body.get('accountID')} on {community_worlds.name_from_body(body)}")
     return {"success": 1}

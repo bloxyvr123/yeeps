@@ -72,3 +72,12 @@ Quest until a host reports back:
   plain string literals.
 - `REQUIRED_CLIENT_VERSION=auto` and the control panel were checked against a
   running server with a Mongo test double, including the smoke test.
+
+## Community worlds, phone app and map copying (2026-12-21, second pass)
+
+Checked against the Mongo test double and a running server (HTTP), not in the
+game: creating a world by code, its room map, rooms and `cw_*` attributes,
+builder-only saves, lists, locking and deletion; phone link, login and
+dispatcher calls; storing a copied room and serving it back chunk by chunk.
+Not yet checked: any of it on a Quest or phone, the phone APK patch (no phone
+APK was available here), and a real sign-in to the official backend.

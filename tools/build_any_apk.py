@@ -96,9 +96,14 @@ def build_generic(info: dict, output: Path, server: str, realtime: str, voice: s
                 raise ValueError("No AWS address was found in the game code, so this APK cannot be "
                                  "pointed at your server without a mod library.")
             report["changes"] += changed
-            report["warnings"].append(
-                "Original game, no mod library: after re-signing, Meta's entitlement check may stop the "
-                "game, and the headset must uninstall the official Yeeps first (different signature).")
+            if info.get("platform") == "phone":
+                report["warnings"].append(
+                    "Phone app: players sign in with the 4-digit code their headset shows on your server. "
+                    "Phones must uninstall the official app first (different signature).")
+            else:
+                report["warnings"].append(
+                    "Original game, no mod library: after re-signing, Meta's entitlement check may stop the "
+                    "game, and the headset must uninstall the official Yeeps first (different signature).")
         policy = _network_policy(zin, server)
         if server.startswith("http://") and not policy:
             report["warnings"].append("This APK has no network-security file to allow plain http://; "
@@ -160,6 +165,9 @@ def build(apk: str, server: str, realtime: str, voice: str, region: str = "", ou
     else:
         report = build_generic(info, output, server, realtime, voice, region, ask=ask)
     profile = "legacy" if version.startswith("1.") else "buddy232"
+    if info.get("platform") == "phone":
+        # Phone and headset builds of one game version share the server.
+        profile = "buddy232"
     summary = {"apk": str(output), "kind": info["kind"], "source": str(apk), "server": server,
                "client_version": version, "client_profile": profile,
                "package": "com.BuddyGames.Buddy" if info["kind"] == "live79" else info.get("package"),

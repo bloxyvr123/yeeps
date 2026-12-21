@@ -561,6 +561,23 @@ async def catch_all(request: Request, path: str = ""):
     # only seen by AWS SDK Lambda.Invoke callers (step 2 above).
     from routers.lambda_router import HANDLER_TABLE
     fn_lower = path.lower()
+    # Yeeps phone app sign-in (services/mobile.py). Checked before the table:
+    # "mobilelogintoaccount" also contains "logintoaccount".
+    _last = fn_lower.rstrip("/").rsplit("/", 1)[-1]
+    if _last in ("mobilelinkaccount", "mobilelogintoaccount") and isinstance(body, dict):
+        from services import mobile
+        from services.ip_bans import client_ip as _mip
+        body["_clientIP"] = _mip(request)
+        body["_clientBuildTag"] = getattr(request.state, "client_build_tag", "")
+        body["_deviceKey"] = ""
+        result = await (mobile.link(body) if _last == "mobilelinkaccount" else mobile.login(body))
+        if "_status" in result:
+            err = result["err_type"]
+            print(f"Service: Mobile {_last} -> {err}")
+            return JSONResponse(status_code=result["_status"],
+                                content={"err_type": err, "statusCode": result["_status"], "body": {"err_type": err}})
+        print(f"Service: Mobile {_last} -> ok")
+        return JSONResponse(content=result)
     try:
         from services.ip_bans import client_ip as _cip
         if isinstance(body, dict):

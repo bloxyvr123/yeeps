@@ -48,8 +48,15 @@ async def handle_fetch_account_datas(body: dict) -> dict:
 
 
 async def _world_list(body: dict, which: str) -> dict:
-    """Popular / featured community-world lists: empty (community worlds are off in the kit)."""
-    return {"worlds": []}
+    """Popular / featured / random lists of this server's community worlds."""
+    from services import community_worlds
+    if not community_worlds.enabled():
+        return {"worlds": []}
+    return await community_worlds.world_list(which, str(body.get("category") or ""))
+
+
+async def handle_fetch_random_world_list(body: dict) -> dict:
+    return await _world_list(body, "random")
 
 
 async def handle_fetch_featured_world_list(body: dict) -> dict:

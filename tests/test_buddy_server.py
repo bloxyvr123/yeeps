@@ -78,8 +78,10 @@ class BuddyServerTests(unittest.IsolatedAsyncioTestCase):
             'trueVersion': '2.32.0-buddy'})
         # live79 does not send propertiesToGet. Its account parser still reads
         # these string fields; omitting them must not leak stored mobile secrets.
+        # The account's own login carries its phone-app link code: a fresh
+        # 4-digit code replaces anything that isn't one (services/mobile.py).
         self.assertEqual(result['data']['accountID'], 'o_fields')
-        self.assertEqual(result['data']['mobileCode'], '0000')
+        self.assertRegex(result['data']['mobileCode'], r'^[1-9][0-9]{3}$')
         self.assertNotIn('private-mobile-secret', json.dumps(result))
 
     async def test_customized_items_are_arrays_for_fresh_and_existing_accounts(self):

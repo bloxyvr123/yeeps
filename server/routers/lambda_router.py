@@ -32,6 +32,7 @@ from handlers.misc import (
     handle_fetch_account_datas,
     handle_fetch_featured_world_list,
     handle_fetch_popular_world_list,
+    handle_fetch_random_world_list,
     handle_log_debug,
     handle_fetch_global_fatal_error,
     handle_refresh_account_online,
@@ -111,6 +112,7 @@ HANDLER_TABLE = [
     ("fetchglobalrotation",     handle_fetch_global_rotation),
     ("fetchfeaturedworldlist",   handle_fetch_featured_world_list),
     ("fetchpopularworldlist",   handle_fetch_popular_world_list),
+    ("fetchrandomworldlist",    handle_fetch_random_world_list),
     ("cwgetcanenter",           handle_cw_get_can_enter),
     ("cwtrackvisit",            handle_cw_track_visit),
     ("cwtrypurchasefuel",       handle_cw_try_purchase_fuel),
@@ -194,6 +196,18 @@ async def lambda_invoke(function_name: str, request: Request):
     if isinstance(body, dict):
         body["_fn"] = str(body.get("functionName") or function_name)
 
+    # Phone app calls (g2_mobileInvokeFunction) prove the account with the
+    # mobile password from /mobileLinkAccount instead of a headset key.
+    mobile_ok = False
+    if isinstance(body, dict) and body.get("mobilePassword"):
+        from services import mobile
+        mobile_ok = await mobile.verify(str(body.get("accountID") or ""), str(body["mobilePassword"]))
+        if mobile_ok and "logintoaccount" in (inner_fn or fn_lower):
+            result = await mobile.login(body)
+            if "_status" in result:
+                return _lambda_envelope({"data": {"success": 0, "error": result["err_type"]}})
+            return _lambda_envelope(result)
+
     # Find matching handler — try the URL name first, then the dispatcher's
     # inner functionName.
     for match_str, handler in HANDLER_TABLE:
@@ -213,7 +227,7 @@ async def lambda_invoke(function_name: str, request: Request):
                         print(f"[guard] auto IP-ban failed for {_ip}: {_e}")
                 return _lambda_envelope({"data": {"success": 0, "error": "NOT_AUTHORIZED"}})
             # The caller must be the account it claims to be (headset key).
-            if handler.__name__ != "handle_login" and isinstance(body, dict):
+            if handler.__name__ != "handle_login" and isinstance(body, dict) and not mobile_ok:
                 from services import device_auth
                 _ok, _ = await device_auth.check_request(body.get("accountID"), body.get("_deviceKey", ""),
                                                          function_name, body.get("_clientIP", ""))
